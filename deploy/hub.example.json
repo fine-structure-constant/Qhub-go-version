@@ -1,0 +1,33 @@
+{
+  "listen": "127.0.0.1:8790",
+  "admin_path": "/dashboard",
+  "secrets_file": "hub-secrets.json",
+  "admin_key_env": "HUB_ADMIN_KEY",
+  "max_inflight": 8,
+  "max_body_mib": 16,
+  "request_timeout": "15m",
+  "keys": [
+    {
+      "id": "personal",
+      "secret_env": "HUB_PERSONAL_KEY"
+    }
+  ],
+  "upstreams": [
+    {
+      "id": "qoder",
+      "type": "qoder"
+    }
+  ],
+  "routes": [
+    {
+      "id": "qoder-default",
+      "model": "*",
+      "keys": ["personal"],
+      "upstreams": ["qoder"]
+    }
+  ],
+  "qoder": {
+    "accounts_dir": "accounts",
+    "default_realm": "cn"
+  }
+}

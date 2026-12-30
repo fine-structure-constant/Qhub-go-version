@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Qoder Hub 管理</title>
+  <link rel="stylesheet" href="./app.css">
+  <script defer src="./app.js"></script>
+</head>
+<body>
+  <header><h1>Qoder Hub</h1><p>Go 网关管理</p></header>
+  <main>
+    <form id="login">
+      <label for="admin-key">管理 Key</label>
+      <input id="admin-key" type="password" required autocomplete="off">
+      <button type="submit">连接</button>
+    </form>
+    <p id="status" role="status"></p>
+    <div id="dashboard" hidden>
+      <section>
+        <div class="section-head">
+          <h2>运行与配置</h2>
+          <div class="actions">
+            <button id="refresh" type="button">刷新</button>
+            <button id="reload" type="button">重读配置</button>
+            <button id="logout" type="button">断开</button>
+          </div>
+        </div>
+        <dl id="runtime"></dl>
+      </section>
+      <section>
+        <h2>上游</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th scope="col">名称</th><th scope="col">地址</th><th scope="col">凭证来源</th><th scope="col">状态</th></tr></thead>
+          <tbody id="upstreams"></tbody>
+        </table></div>
+      </section>
+      <section id="qoder-accounts" hidden>
+        <div class="section-head"><h2>Qoder 账号</h2><button id="refresh-accounts" type="button">刷新账号状态</button></div>
+        <p id="account-health" role="status"></p>
+        <div class="table-wrap"><table>
+          <thead><tr><th scope="col">账号</th><th scope="col">区域 / 分组</th><th scope="col">凭证有效期</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
+          <tbody id="accounts"></tbody>
+        </table></div>
+        <form id="enrollment">
+          <label>区域<select id="enrollment-realm"><option value="cn">国内</option><option value="intl">国际</option></select></label>
+          <label>企业 VPC<input id="enrollment-vpc" maxlength="100" placeholder="可留空"></label>
+          <button id="authorize" type="button">浏览器授权</button>
+          <label>PAT<input id="pat" type="password" maxlength="4096" autocomplete="off"></label>
+          <button type="submit">导入 PAT</button>
+        </form>
+        <div id="grant" class="actions" hidden>
+          <a id="grant-url" target="_blank" rel="noopener noreferrer">打开 Qoder 授权页</a>
+          <button id="poll-grant" type="button">检查授权结果</button>
+        </div>
+      </section>
+      <section>
+        <h2>路由</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th scope="col">规则</th><th scope="col">模型</th><th scope="col">Key</th><th scope="col">端点</th><th scope="col">区域</th><th scope="col">上游顺序</th></tr></thead>
+          <tbody id="routes"></tbody>
+        </table></div>
+        <form id="preview">
+          <label>Key<select id="preview-key"></select></label>
+          <label>端点<select id="preview-path">
+            <option>/v1/chat/completions</option>
+            <option>/v1/responses</option>
+            <option>/v1/messages</option>
+            <option>/v1/messages/count_tokens</option>
+            <option>/v1/models</option>
+          </select></label>
+          <label>模型<input id="preview-model" maxlength="256" placeholder="auto"></label>
+          <label>区域<select id="preview-realm">
+            <option value="">按配置</option><option value="cn">国内</option><option value="intl">国际</option>
+          </select></label>
+          <button type="submit">预览</button>
+        </form>
+        <dl id="decision" aria-live="polite"></dl>
+      </section>
+      <section>
+        <h2>最近请求</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th scope="col">时间 / ID</th><th scope="col">模型 / Key</th><th scope="col">规则 / 版本</th><th scope="col">上游 / 尝试</th><th scope="col">请求区域 / 上游报告</th><th scope="col">HTTP / 结果</th><th scope="col">响应头 / 总耗时</th></tr></thead>
+          <tbody id="recent"></tbody>
+        </table></div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

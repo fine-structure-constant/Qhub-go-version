@@ -1,0 +1,22 @@
+[Unit]
+Description=Qoder Hub Go API gateway
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=qoderhub
+Group=qoderhub
+WorkingDirectory=/opt/qoder-hub
+EnvironmentFile=-/opt/qoder-hub/hub.env
+ExecStart=/opt/qoder-hub/qoder-hub
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=20
+NoNewPrivileges=true
+PrivateTmp=true
+UMask=0077
+ProtectSystem=full
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

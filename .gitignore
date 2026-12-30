@@ -1,0 +1,58 @@
+# 本地 Python 参考归档
+/ref/
+
+# Portable 配置、账号和隧道凭据
+/accounts/*
+!/accounts/README.txt
+hub.json
+hub-secrets.json
+*.local.json
+*.secret.json
+*.secrets.json
+.env
+.env.*
+!.env.example
+!.env.sample
+*.env
+!*.example.env
+!*.sample.env
+.cloudflared/
+cloudflared.yml
+cloudflared.yaml
+
+# Go 构建和测试产物
+/bin/
+/build/
+/dist/
+/qoder-hub
+/qoder-hub-*
+*.exe
+*.test
+*.pprof
+*.prof
+/coverage/
+coverage.out
+
+# 运行数据和临时文件
+/logs/
+/usage/
+*.log
+*.pid
+*.tmp
+*.bak
+_tmp_*
+.tmp_*
+
+# 本地工具、旧运行时和系统文件
+__pycache__/
+*.py[cod]
+.venv/
+/python/
+/umid/
+.mimosa/
+.team/
+_shots/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
