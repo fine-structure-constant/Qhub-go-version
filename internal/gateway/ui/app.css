@@ -129,6 +129,8 @@ section > .card + .head,#config { margin-top:32px }
 .inset,.samples { padding:var(--pad) }
 .hint { margin:14px 3px 0; line-height:1.8; overflow-wrap:anywhere }
 .statistics { padding:22px var(--pad) 0; font-variant-numeric:tabular-nums }
+#usage-breakdown { display:flex; flex-wrap:wrap; gap:7px 22px; margin:0 0 16px; padding:12px 15px; font-size:13px; border-radius:10px; color:var(--muted); background:var(--soft) }
+#usage-breakdown strong { font-weight:500; color:var(--ink) }
 .metrics { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); margin:0 -8px 17px }
 .metrics button { position:relative; display:block; text-align:left; border:0; padding:6px 8px 7px 12%; background:transparent; transition:background .2s }
 .metrics button:first-child { padding-left:9px }
@@ -156,6 +158,8 @@ output { position:absolute; top:6px; padding:5px 10px; color:var(--on); backgrou
 :is(.account,.account-detail):nth-child(3n+3) .avatar { color:#8a653a; background:#f5eddb }
 .stack { min-width:0; display:grid; gap:4px; line-height:1.45; overflow-wrap:anywhere }
 .stack strong { font-weight:500 }
+.token-detail { display:inline; min-height:0; padding:0; border:none; background:transparent; font:inherit; color:inherit; text-decoration:underline dotted var(--muted); text-underline-offset:4px }
+.token-detail:hover:not(:disabled) { background:transparent; color:var(--green) }
 .item .stack:first-of-type { margin-right:auto }
 .key-row .stack+.stack { width:17% }
 .account .stack:last-of-type,.key-row .stack.credit-meter { width:32%; padding:0 1.5% }
@@ -219,8 +223,14 @@ td .quiet { font-size:13px; min-height:32px; background:var(--soft); color:var(-
 .empty { text-align:center; padding:48px 12px; color:var(--muted); white-space:normal }
 .form-grid { display:grid; gap:18px; grid-template-columns:repeat(2,minmax(0,1fr)); margin-bottom:20px }
 #sample-options { grid-template-columns:1fr .6fr 1.1fr }
-@media(min-width:1081px) {
-  #sample-options:has(#effort-label:not([hidden])) { grid-template-columns:1fr .55fr 1.18fr .72fr }
+@media(min-width:1191px) {
+  #sample-options:has(#effort-label:not([hidden])),#sample-options:has(#window-label:not([hidden])) { grid-template-columns:1fr .55fr 1.18fr .8fr }
+  #sample-options:has(#window-label:not([hidden])):has(#effort-label:not([hidden])) { grid-template-columns:1.05fr .55fr 1.23fr .88fr .82fr; gap:12px }
+}
+@media(max-width:1190px) {
+  #sample-options { grid-template-columns:1fr 1fr }
+  #sample-options:has(#window-label[hidden]):has(#effort-label[hidden]) #model-label,
+  #sample-options:has(#window-label:not([hidden])):has(#effort-label:not([hidden])) #model-label {grid-column:span 2}
 }
 .endpoint { border:1px solid var(--line); display:flex; align-items:center; gap:10px; border-radius:10px; padding:2px 6px 2px 15px; margin-bottom:20px; background:var(--soft) }
 .endpoint label { flex:none; color:var(--muted); white-space:nowrap; font-size:13px }
@@ -271,8 +281,6 @@ dialog #toast { bottom:10vh }
   .content { padding:30px 27px 60px }
   #sidebar { padding-inline:10px 14px }
   .metrics button { padding-left:9% }
-  #sample-options { grid-template-columns:1fr 1fr }
-  #sample-options:has(#effort-label[hidden]) #model-label { grid-column:span 2 }
   #workspace { scrollbar-gutter:auto }
   .account .stack:last-of-type { width:36% }
   .page-title { margin-bottom:25px }
@@ -318,6 +326,7 @@ dialog #toast { bottom:10vh }
   section > .card + .head,#config { margin-top:24px }
   .card { border-radius:14px }
   .statistics { padding-top:12px }
+  #usage-breakdown { gap:6px 14px; font-size:12px; padding:10px; margin-bottom:12px }
   .metrics { grid-template-columns:repeat(2,minmax(0,1fr)); margin:0 -5px 8px; row-gap:7px }
   .metrics button { padding:6px 8px 6px 12% }
   .metrics button:nth-child(odd) { padding-left:6px }

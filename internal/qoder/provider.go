@@ -25,6 +25,7 @@ type APIError struct {
 func (e *APIError) Error() string { return e.Detail }
 
 type Settings struct {
+	DefaultsFile string `json:"-"`
 	AccountsDir  string `json:"accounts_dir"`
 	DefaultRealm string `json:"default_realm"`
 }
@@ -50,6 +51,7 @@ type Provider struct {
 	plan      schedule
 	catalogs  map[string][]model
 	live      map[string]catalogSnapshot
+	defaults  map[string]ModelDefaults
 }
 
 func New(settings Settings) (*Provider, error) {
@@ -85,6 +87,9 @@ func New(settings Settings) (*Provider, error) {
 		affinity: make(map[string]binding), cursors: make(map[string]uint64), weights: make(map[string]map[string]float64),
 		cooldown: make(map[string]time.Time), refreshAt: make(map[string]time.Time),
 		live: make(map[string]catalogSnapshot),
+	}
+	if err := p.loadDefaults(); err != nil {
+		return nil, err
 	}
 	if err := p.ReloadSchedule(); err != nil {
 		return nil, err

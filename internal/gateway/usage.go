@@ -81,14 +81,20 @@ func (r *usageReader) flush() {
 }
 
 type counters struct {
-	Requests uint64  `json:"requests"`
-	Errors   uint64  `json:"errors"`
-	Input    int64   `json:"input"`
-	Output   int64   `json:"output"`
-	Credits  float64 `json:"credits"`
-	Inputs   uint64  `json:"inputs"`
-	Outputs  uint64  `json:"outputs"`
-	Charges  uint64  `json:"charges"`
+	Requests         uint64  `json:"requests"`
+	Errors           uint64  `json:"errors"`
+	Input            int64   `json:"input"`
+	Output           int64   `json:"output"`
+	Credits          float64 `json:"credits"`
+	Inputs           uint64  `json:"inputs"`
+	CacheReads       int64   `json:"cache_read"`
+	CacheWrites      int64   `json:"cache_write"`
+	Uncached         int64   `json:"uncached_input"`
+	CacheReports     uint64  `json:"cache_reports"`
+	Reasoning        int64   `json:"reasoning_tokens"`
+	ReasoningReports uint64  `json:"reasoning_reports"`
+	Outputs          uint64  `json:"outputs"`
+	Charges          uint64  `json:"charges"`
 }
 
 func (c *counters) add(row requestTrace) {
@@ -99,6 +105,20 @@ func (c *counters) add(row requestTrace) {
 	if n := row.Usage.Input; n != nil {
 		c.Input += *n
 		c.Inputs++
+	}
+	if u := row.Usage; u.Uncached != nil {
+		c.CacheReports++
+		c.Uncached += *u.Uncached
+		if u.CacheRead != nil {
+			c.CacheReads += *u.CacheRead
+		}
+		if u.CacheWrite != nil {
+			c.CacheWrites += *u.CacheWrite
+		}
+	}
+	if n := row.Usage.Reasoning; n != nil {
+		c.Reasoning += *n
+		c.ReasoningReports++
 	}
 	if n := row.Usage.Output; n != nil {
 		c.Output += *n

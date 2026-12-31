@@ -75,6 +75,7 @@
               <button data-series="output" aria-pressed="false"><span><i data-icon="output"></i>输出 Token</span><b>—</b></button>
               <button data-series="credits" aria-pressed="false"><span><i data-icon="coins"></i>积分消耗</span><b>—</b></button>
             </div>
+            <div id="usage-breakdown" hidden></div>
             <div class="trend" hidden>
               <div class="head"><small id="series-title"></small><select id="interval" aria-label="时间范围"><option value="60">近 1 小时</option><option value="15">近 15 分钟</option></select></div>
               <div class="plot"><canvas id="chart" tabindex="0" role="img" aria-label="每分钟用量，使用左右键查看"></canvas><output id="point" hidden></output></div>
@@ -108,6 +109,7 @@
                 <option value="/v1/models">Models</option></select></label>
               <label>区域<select id="sample-realm"><option value="cn">国内</option><option value="intl">国际</option><option value="">按路由</option></select></label>
               <label id="model-label">模型<select id="sample-model"></select><input id="custom-model" placeholder="输入模型 ID" maxlength="256" hidden></label>
+              <label id="window-label" hidden>上下文窗口<select id="sample-window"></select></label>
               <label id="effort-label" hidden>思考强度<select id="sample-effort"></select></label>
             </div>
             <div class="codebox">
@@ -126,7 +128,7 @@
             <div class="field search"><i data-icon="search"></i><input id="filter-model" type="search" placeholder="搜索模型名称或 ID" aria-label="搜索模型"></div>
           </div>
           <div class="card table-wrap"><table class="models">
-            <thead><tr><th>模型</th><th>最大输入</th><th>消耗倍率</th><th>累计 Token</th><th>消耗积分</th><th>操作</th></tr></thead>
+            <thead><tr><th>模型</th><th>上下文窗口</th><th>消耗倍率</th><th>累计 Token</th><th>消耗积分</th><th>操作</th></tr></thead>
             <tbody id="catalog"></tbody>
           </table></div>
           <p class="hint" id="model-tip"></p>
@@ -159,6 +161,13 @@
   </div>
   <dialog id="modal" aria-labelledby="dialog-title">
     <div class="head"><h2 id="dialog-title"></h2><button id="close" class="icon-btn" aria-label="关闭"><i data-icon="close"></i></button></div>
+    <form id="model-settings">
+      <p class="hint" id="model-scope"></p>
+      <label id="default-context-label">上下文窗口<select id="default-context"></select></label>
+      <label id="default-effort-label">思考强度<select id="default-effort"></select></label>
+      <p class="hint">这里设置网关默认值。客户端指定的 X-QD-Context 和思考强度优先。更大的窗口允许发送更长的历史，不会自动扩写提示词。</p>
+      <div class="actions"><button type="button" id="defaults-reset">恢复默认</button><button class="primary">保存设置</button></div>
+    </form>
     <form id="create">
       <label>密钥名称<input id="label" required maxlength="48" placeholder="例如，工作电脑" autocomplete="off"></label>
       <label id="template-label">权限模板<select id="template"></select></label>

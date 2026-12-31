@@ -180,6 +180,7 @@ func (c *Config) prepare() error {
 		defaults.Qoder.AccountsDir = "accounts"
 	}
 	defaults.Qoder.AccountsDir = c.resolvePath(defaults.Qoder.AccountsDir)
+	defaults.Qoder.DefaultsFile = c.path + ".models.local.json"
 	if defaults.Qoder.DefaultRealm == "" {
 		defaults.Qoder.DefaultRealm = "cn"
 	}

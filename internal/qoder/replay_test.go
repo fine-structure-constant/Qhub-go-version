@@ -61,14 +61,18 @@ func TestToolReplayWithoutReasoning(t *testing.T) {
 		{"role": "tool", "tool_call_id": "2", "content": []any{object{"type": "text", "text": "test"}, object{"type": "image_url", "image_url": "example"}}},
 	}
 	for _, m := range []model{{Key: "dmodel"}, {Name: "DeepSeek-Flash"}} {
-		got := replayMessages(messages, m)
+		got := replayMessages(messages, m, false)
 		if got[0]["content"] != "" || got[1]["content"] != "" || got[0]["reasoning_content"] != "" ||
 			got[2]["reasoning_content"] != "saved" || got[3]["reasoning_content"] != "primary" ||
 			!reflect.DeepEqual(got[4], messages[4]) {
 			t.Fatalf("bad replay: %#v", got)
 		}
 	}
-	other := replayMessages(messages, model{Key: "qfmodel"})
+	plain := []object{{"role": "assistant", "content": "ok"}}
+	if replayMessages(plain, model{Key: "dfmodel"}, true)[0]["reasoning_content"] != "" || plain[0]["reasoning_content"] != nil {
+		t.Fatal("missing field for history before the first tool call, or mutated history")
+	}
+	other := replayMessages(messages, model{Key: "qfmodel"}, false)
 	if _, present := other[0]["reasoning_content"]; present || !reflect.DeepEqual(other[2], messages[2]) {
 		t.Fatalf("unexpected DeepSeek fields for another model: %#v", other)
 	}
@@ -82,6 +86,7 @@ func TestThinkingOptions(t *testing.T) {
 		{`"reasoning_effort":"high"`, "high"},
 		{`"reasoning_effort":"off"`, "none"},
 		{`"reasoning":{"effort":"max"}`, "max"},
+		{`"output_config":{"effort":"high"}`, "high"},
 		{`"thinking":{"type":"disabled"},"reasoning_effort":"high"`, "none"},
 		{`"thinking":{"type":"enabled"}`, nil},
 		{`"extra_body":{"enable_thinking":false}`, "none"},

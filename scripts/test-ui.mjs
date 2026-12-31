@@ -21,7 +21,8 @@ const listen = async server => {
 };
 const mock = createServer((req, res) => {
   res.setHeader("content-type", "application/json");
-  res.end(JSON.stringify({ usage: { prompt_tokens: 1820, completion_tokens: 461, credits: 1.5 } }));
+  res.end(JSON.stringify({ usage: { prompt_tokens: 1820, completion_tokens: 461, credits: 1.5,
+    prompt_tokens_details: {cached_tokens:1500}, completion_tokens_details: {reasoning_tokens:150} } }));
 });
 const backend = await listen(mock);
 const temp = createServer();
@@ -151,6 +152,10 @@ try {
   await page.waitForSelector("#refresh:enabled");
   await page.waitForSelector("#sample-model:enabled");
   assert.match(await page.textContent("#keys"),/已用 9 \/ 15 积分/);
+  await page.click("#keys .token-detail");
+  assert.match(await page.textContent("#details"),/累计 Token13,686.*缓存读取9,000.*未命中输入1,920/);
+  await shot("token-details");
+  await page.keyboard.press("Escape");
   await page.click("#keys .edit-limit");
   assert.equal(await page.inputValue("#credit-limit"),"15");
   await page.fill("#credit-limit","9");
@@ -169,12 +174,15 @@ try {
   await shot("api");
   assert(!await page.isVisible("#sample-effort"));
   await page.selectOption("#sample-model","DeepSeek-Flash");
+  assert.deepEqual(await page.locator("#sample-window option").evaluateAll(list=>list.map(o=>o.value)),["","200000","400000","1000000"]);
+  assert(!(await page.textContent("#sample")).includes("X-QD-Context"));
+  await page.selectOption("#sample-window","400000");
   assert.deepEqual(await page.locator("#sample-effort option").evaluateAll(list=>list.map(o=>o.value)),["","none","low","high","max"]);
   assert(!(await page.textContent("#sample")).includes("reasoning_effort"));
   await page.selectOption("#sample-effort","high");
   assert.match(await page.textContent("#sample"),/"reasoning_effort": "high"/);
   assert.match(await page.textContent("#sample"),/"max_tokens": 1024/);
-  await page.locator("#sample-options").evaluate(el=>el.scrollIntoView({block:"center"}));
+  await page.locator(".samples").evaluate(el=>el.scrollIntoView({block:"center"}));
   await shot("effort");
   await page.setViewportSize({width:390,height:844});
   await page.locator("#sample-options").evaluate(el=>el.scrollIntoView({block:"center"}));
@@ -185,13 +193,16 @@ try {
   await page.selectOption("#sample-effort","high");
   for (const path of await page.locator("#sample-path option").evaluateAll(options=>options.map(o=>o.value))) {
     await page.selectOption("#sample-path",path);
-    const thinking = ["/v1/chat/completions","/v1/responses"].includes(path);
+    const thinking = ["/v1/chat/completions","/v1/responses","/v1/messages"].includes(path);
     assert.equal(await page.isVisible("#sample-effort"),thinking);
+    assert.equal(await page.isVisible("#sample-window"),thinking);
     for (const lang of await page.locator("#languages button").all()) {
       await lang.click();
       const sample=await page.textContent("#sample");
       assert(sample.includes(url+path) && sample.includes("QODER_API_KEY") && !sample.includes(admin) && !sample.includes(secret));
+      assert.equal(sample.includes("X-QD-Context") && sample.includes("400000"),thinking);
       if (path==="/v1/responses") assert.match(sample,/"reasoning":\s*\{\s*"effort":\s*"high"/);
+      else if (path==="/v1/messages") assert.match(sample,/"output_config":\s*\{\s*"effort":\s*"high"/);
       else if (thinking) assert.match(sample,/"reasoning_effort":\s*"high"/);
       else assert(!sample.includes("reasoning"));
     }
@@ -203,6 +214,25 @@ try {
   await nav("models");
   await page.waitForSelector(".model-name");
   await shot("models");
+  await page.click('[aria-label="设置 DeepSeek-Flash"]');
+  assert.equal(await page.inputValue("#default-context"),"0");
+  await page.selectOption("#default-context","400000");
+  await page.selectOption("#default-effort","low");
+  await shot("model-settings");
+  await page.click("#model-settings .primary");
+  await page.waitForSelector("#modal",{state:"hidden"});
+  await page.waitForFunction(()=>document.querySelector("#catalog").textContent.includes("思考 low"));
+  const models = (await (await call(secret)).json()).data;
+  const flash = models.find(m=>m.id==="DeepSeek-Flash");
+  assert.equal(flash.max_input_tokens,400000);
+  assert.equal(flash.gateway_defaults.effort,"low");
+  assert.equal(JSON.parse(readFileSync(join(cwd,"hub.json.models.local.json"),"utf8"))["cn/dfmodel"].context,400000);
+  await page.click('[aria-label="设置 DeepSeek-Flash"]');
+  await page.click("#defaults-reset");
+  await page.click("#model-settings .primary");
+  await page.waitForSelector("#modal",{state:"hidden"});
+  await page.waitForFunction(()=>document.querySelector("#catalog").textContent.includes("DeepSeek-Flash"));
+  assert.equal((await (await call(secret)).json()).data.find(m=>m.id==="DeepSeek-Flash").context_length,1000000);
   await page.click("[data-realm=intl]");
   await page.waitForFunction(()=>document.querySelector("#model-tip").textContent.startsWith("国际"));
   assert(!(await page.textContent("#catalog")).includes("auto"));
@@ -241,6 +271,7 @@ try {
   await page.waitForSelector("#account-list .switch[aria-checked=true]");
   await nav("overview");
   assert.match(await page.textContent("#total-cost"), /9 积分/);
+  assert.match(await page.textContent("#usage-breakdown"), /缓存读取 9,000.*未命中输入 1,920.*未命中输入 \+ 输出 4,686.*输出中含思考 900/);
   // Time-series layout fixture only. Request authentication and actual counters
   // are checked above against the running gateway before this interception.
   await page.route("**/admin/status",async route=>{
@@ -260,6 +291,8 @@ try {
       for (const [k,val] of Object.entries(row)) u[k]+=val;
       u.minutes[minute%60]={minute,...row};
     });
+    Object.assign(u,{cache_read:1500*u.inputs,uncached_input:320*u.inputs,cache_reports:u.inputs,
+      reasoning_reports:u.outputs,reasoning_tokens:150*u.outputs});
     await route.fulfill({response:r,json});
   });
   await page.click("#refresh");
@@ -295,6 +328,7 @@ try {
   await page.waitForFunction(()=>document.getElementById("keys").textContent.includes("已用 0 / 25 积分"));
   await nav("models");
   await page.mouse.move(0,0);
+  await page.waitForSelector("#toast",{state:"hidden"});
   await shot("mobile-models");
   await page.emulateMedia({colorScheme:"dark", reducedMotion:"reduce"});
   await nav("overview");

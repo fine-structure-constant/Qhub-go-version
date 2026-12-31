@@ -106,9 +106,37 @@ curl -sS http://127.0.0.1:8790/v1/models -H "Authorization: Bearer $QODER_API_KE
 
 ### DeepSeek Harness 与思考强度
 
-原生 Qoder 的 `GET /v1/models` 在目录提供相应信息时返回 `max_input_tokens` 和 `reasoning_efforts`。控制台「API 管理 → 测试请求」会按区域和模型列出可用档位。选择「模型默认」时不发送该参数。Chat Completions 使用 `"reasoning_effort":"high"`，Responses 使用 `"reasoning":{"effort":"high"}`。选择关闭时传 `none`。手动开启思考时，模板将输出上限从 64 调到 1024 Token，给推理留出空间。
+「模型与用量」中，选择区域并点击模型旁的齿轮即可修改原生 Qoder 的默认值。点击保存后，新请求立即生效。设置以区域和模型 key 为单位，影响所有使用该模型的密钥，保存在配置文件旁的 `hub.json.models.local.json`。点击「恢复默认」后还需保存。HTTP 转发上游沿用原来的透传方式。
 
-DeepSeek Harness 桌面版 0.4.0-rc.1 的自定义 `openai-completions` 供应商拉取模型时不会导入这些档位。请先在 DSH 配好供应商、带 `/v1` 的地址、推理密钥和模型列表，然后退出 DSH。在本项目根目录运行以下命令（仅配置辅助脚本需要 Python 3 和 PyYAML）。
+- **窗口**按单次请求头 `X-QD-Context`、网关已保存设置、目录最大可选档位的顺序取值。没有可选档位时沿用原始输入值。窗口是发给上游的参数，网关不会据此估算并截断历史。客户端仍要自行控制历史和压缩时机。
+- **思考**优先采用请求明确指定的档位，其次用网关已保存设置。两者都没指定时省略该字段。Chat Completions 用 `"reasoning_effort":"high"`，Responses 用 `"reasoning":{"effort":"high"}`，Messages 用 `"output_config":{"effort":"high"}`。关闭可传 `none`。若请求同时声明关闭开关与强度，以关闭为准。未声明档位的客户端也可以通过控制台设置，例如实时目录里的 Qwen4-Max。
+- **兼容**请求的标准档位在目录中缺失时，选择邻近的可用强度，同距时优先靠近目录默认值。DeepSeek 的 `medium`、`xhigh` 在缺档时按 `high` 处理，`ultra` 对应 `max`。参见 [DeepSeek 思考模式](https://api-docs.deepseek.com/zh-cn/guides/thinking_mode/)。只有开关的模型不发送虚构的强度。未知档位、不支持的显式关闭和不支持的窗口返回 HTTP 400。
+
+在「API 管理 → 测试请求」选择模型和窗口，默认选项会省略对应字段。以下命令显示单次调用的响应头。
+
+```bash
+curl -si http://127.0.0.1:8790/v1/chat/completions \
+  -H "Authorization: Bearer $QODER_API_KEY" \
+  -H 'Content-Type: application/json' -H 'X-Realm: cn' -H 'X-QD-Context: 400K' \
+  --data '{"model":"DeepSeek-Flash","messages":[{"role":"user","content":"只回复 OK"}],"reasoning_effort":"high","max_tokens":1024}'
+```
+
+成功响应的 `X-QD-Context` 为发送的窗口 Token 数。示例对应 `400000`。`X-Qoder-Reasoning-Effort` 中 `requested` 和 `sent` 分别显示请求和发送的档位，未指定以 `absent` 表示。也可在「请求记录」查看。它们用于核对网关出站参数，不能证明上游实际保留了多少历史或生成了多少思考内容。
+
+原生 `GET /v1/models` 和控制台使用同一份区域目录。实时目录优先，同区域、同 key 且名称匹配的内置快照补足缺失字段。若已保存的档位从目录移除，网关忽略该项。
+
+| 字段 | 含义 |
+| --- | --- |
+| `max_input_tokens`、`context_length` | 省略请求头时网关会发送的有效窗口 |
+| `catalog_max_input_tokens` | 目录原始输入值。国内快照中 DeepSeek-Flash 为 180000，DeepSeek-V4-Pro 为 96000 |
+| `context_windows`、`context_window_labels`、`context_window_default` | 可选 Token 数、同序档位名、Qoder 标注的默认档。两个 DeepSeek 模型均为 200K、400K、1M，目录默认 200K，网关自动选 1M。请求头可用数字或档位名 |
+| `reasoning_efforts`、`reasoning_default_effort` | 可选强度及上游目录标出的默认强度 |
+| `gateway_defaults` | 当前生效的手动设置。空对象表示自动选择 |
+| `max_output_tokens` | 仅在 Qoder 明确提供时返回，并限制出站输出预算。缺失时不推断 384K。输入窗口与输出预算分开设置 |
+
+#### 可选的 DSH 本地菜单
+
+网关设置无需改动 DSH。DeepSeek Harness 桌面版 0.4.0-rc.1 的自定义 `openai-completions` 供应商拉取模型时不会自动导入这些档位，也不会同步调整本地压缩阈值。以下辅助脚本仅用于用户希望在 DSH 本地显示菜单的情况，会在 `--apply` 时修改工作区外的 DSH 配置。需已在 DSH 配好供应商、带 `/v1` 的地址、推理密钥和模型列表，退出 DSH 后从本项目根目录运行。脚本需要 Python 3 和 PyYAML。
 
 ```powershell
 python scripts/configure-dsh.py
@@ -123,6 +151,7 @@ python scripts/configure-dsh.py --apply
 
 - 概览按进程启动以来已结束的请求统计，包含已鉴权且进入并发槽的模型查询及失败请求。最近记录保留 100 条，累计数独立计算。概览在前台每 30 秒刷新，跨过首个分钟边界后可切换最近 15 分钟或 1 小时的趋势。重启会清空运行统计。
 - 输入、输出和积分仅汇总上游回传值。未回传的指标显示为「—」，明确回传的零值显示为 0。分次上报的流式用量按每个字段的最后一个累计值计入。原生 Qoder 还按账号、区域及目录模型汇总。
+- 输入含缓存读取和写入，输出含思考。点击密钥、账号或模型的累计 Token 查看明细。若仅部分请求上报缓存，命中率只计算这部分输入。对账实例见 [为什么上下文约 21 万而累计约 679 万](dsh-usage.md)。
 - 原生 Qoder 在 HTTP 200 后返回的推理流错误计入失败。请求记录以 `SSE 400` 等标记显示网关解析的错误码，详情保留 HTTP 状态。上游错误可能包含敏感内容，客户端只会收到固定的字段提示或状态信息。
 - 「消耗倍率」取自模型目录的 `price_factor`，不能直接换算实际扣费。账号已用积分可能还包含其他客户端的调用，因此与网关本次运行的消耗不同。
 - HTTP 上游仅识别未压缩的标准 JSON 响应或单行 SSE 数据中的 usage 字段，单个 JSON 或单行上限 1 MiB。缺失或超限时仍转发响应，统计可能不完整。

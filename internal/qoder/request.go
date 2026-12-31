@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -13,12 +14,13 @@ import (
 type object = map[string]any
 
 type chatRequest struct {
-	Model    string
-	Stream   bool
-	Messages []object
-	Tools    []object
-	Params   object
-	Session  string
+	Model           string
+	Stream          bool
+	Messages        []object
+	Tools           []object
+	Params          object
+	Session         string
+	ThinkingEnabled bool
 }
 
 func normalize(in Input) (chatRequest, error) {
@@ -56,10 +58,12 @@ func normalize(in Input) (chatRequest, error) {
 	if stop, ok := payload["stop_sequences"]; ok {
 		req.Params["stop"] = stop
 	}
-	if effort := reasoningEffort(payload); effort != "" {
+	effort, enabled := reasoningEffort(payload)
+	req.ThinkingEnabled = enabled
+	if effort != "" {
 		req.Params["reasoning_effort"] = effort
 	}
-	req.Params["max_tokens"] = 32768
+	req.Params["max_tokens"] = float64(32768)
 	for _, key := range []string{"max_tokens", "max_completion_tokens", "max_output_tokens"} {
 		if n, ok := payload[key].(float64); ok && n > 0 {
 			req.Params["max_tokens"] = n
@@ -90,30 +94,31 @@ func normalize(in Input) (chatRequest, error) {
 
 // A pi-ai OpenAI profile can send reasoning_effort directly, or use
 // DeepSeek's thinking switch alongside it. Explicit off wins within a layer.
-func reasoningEffort(payload object) string {
+func reasoningEffort(payload object) (string, bool) {
 	extra, _ := payload["extra_body"].(object)
 	for _, src := range []object{payload, extra} {
 		reasoning, _ := src["reasoning"].(object)
 		thinking, _ := src["thinking"].(object)
+		output, _ := src["output_config"].(object)
 		if src["thinking"] == false || src["enable_thinking"] == false || reasoning["enabled"] == false ||
 			thinking["type"] == "disabled" {
-			return "none"
+			return "none", false
 		}
-		for _, candidate := range []any{src["reasoning_effort"], reasoning["effort"], thinking["effort"]} {
+		for _, candidate := range []any{src["reasoning_effort"], reasoning["effort"], thinking["effort"], output["effort"]} {
 			switch value := strings.ToLower(strings.TrimSpace(text(candidate))); value {
 			case "":
 				continue
 			case "off", "disabled", "none":
-				return "none"
+				return "none", false
 			default:
-				return value
+				return value, true
 			}
 		}
 		if src["thinking"] == true || src["enable_thinking"] == true || reasoning["enabled"] == true || thinking["type"] == "enabled" {
-			return ""
+			return "", true
 		}
 	}
-	return ""
+	return "", false
 }
 
 func toolChoice(raw any) any {
@@ -302,8 +307,9 @@ func asText(value any) string {
 // pi-ai emits a null body for an assistant turn containing only tool calls.
 // Some Qoder converters drop that turn, orphaning the next tool results.
 // Preserve the original order, IDs and reasoning even for parallel calls.
-func replayMessages(messages []object, m model) []object {
-	deepseek := m.Key == "dmodel" || m.Key == "dfmodel" || strings.HasPrefix(strings.ToLower(m.Name), "deepseek")
+func replayMessages(messages []object, m model, toolsDeclared bool) []object {
+	deepseek := m.deepSeek()
+	hasTools := toolsDeclared || deepseek && slices.ContainsFunc(messages, func(msg object) bool { return msg["role"] == "tool" || len(objects(msg["tool_calls"])) > 0 })
 	out := make([]object, len(messages))
 	for i, previous := range messages {
 		out[i] = previous
@@ -324,7 +330,7 @@ func replayMessages(messages []object, m model) []object {
 				}
 				delete(row, "reasoning")
 			}
-			if row["reasoning_content"] == nil && hasCalls {
+			if row["reasoning_content"] == nil && hasTools {
 				row["reasoning_content"] = ""
 			}
 		}
@@ -363,8 +369,11 @@ func requestBody(req chatRequest, a account, m model, tenant string) ([]byte, er
 	}
 	modelConfig := object{
 		"key": m.Key, "display_name": m.Name, "model": "", "format": "openai", "source": "system",
-		"is_vl": m.Vision, "is_reasoning": m.Reasoning, "max_input_tokens": max(1, m.InputTokens),
+		"is_vl": m.Vision, "is_reasoning": m.Reasoning,
 		"api_key": "", "url": "",
+	}
+	if m.InputTokens > 0 {
+		modelConfig["max_input_tokens"] = m.InputTokens
 	}
 	params := object{}
 	for key, value := range req.Params {
@@ -376,7 +385,7 @@ func requestBody(req chatRequest, a account, m model, tenant string) ([]byte, er
 		"session_type": "app", "request_id": request, "request_set_id": request, "chat_record_id": record,
 		"session_id": session, "stream": true, "chat_task": "FREE_INPUT", "chat_prompt": "",
 		"is_reply": true, "is_retry": false, "code_language": "", "aliyun_user_type": a.UserType,
-		"messages": replayMessages(req.Messages, m), "tools": append([]object{}, req.Tools...), "parameters": params,
+		"messages": replayMessages(req.Messages, m, len(req.Tools) > 0), "tools": append([]object{}, req.Tools...), "parameters": params,
 		"model_config": modelConfig, "chat_context": object{
 			"chatPrompt": "", "features": []any{}, "imageUrls": nil, "text": promptPart,
 			"extra": object{"context": []any{}, "modelConfig": modelConfig, "originalContent": promptPart},

@@ -11,19 +11,43 @@ import (
 )
 
 type model struct {
-	Key         string          `json:"key"`
-	Name        string          `json:"display_name"`
-	Enabled     *bool           `json:"enable"`
-	Vision      bool            `json:"is_vl"`
-	Reasoning   bool            `json:"is_reasoning"`
-	InputTokens int             `json:"max_input_tokens"`
-	PriceFactor *float64        `json:"price_factor"`
-	Thinking    json.RawMessage `json:"thinking_config"`
+	Key          string          `json:"key"`
+	Name         string          `json:"display_name"`
+	Enabled      *bool           `json:"enable"`
+	Vision       bool            `json:"is_vl"`
+	Reasoning    bool            `json:"is_reasoning"`
+	InputTokens  int             `json:"max_input_tokens"`
+	OutputTokens int             `json:"max_output_tokens"`
+	Context      json.RawMessage `json:"context_config"`
+	defaults     ModelDefaults
+	PriceFactor  *float64        `json:"price_factor"`
+	Thinking     json.RawMessage `json:"thinking_config"`
 }
 
 type catalogSnapshot struct {
-	values []model
-	at     time.Time
+	values  []model
+	at      time.Time
+	loading chan struct{}
+}
+
+// The upstream has used both snake_case and camelCase for token limits.
+func (m *model) UnmarshalJSON(data []byte) error {
+	type plain model
+	v := struct {
+		*plain
+		Input  int `json:"maxInputTokens"`
+		Output int `json:"maxOutputTokens"`
+	}{plain: (*plain)(m)}
+	if err := json.Unmarshal(data, &v); err != nil {
+		return err
+	}
+	if m.InputTokens == 0 {
+		m.InputTokens = v.Input
+	}
+	if m.OutputTokens == 0 {
+		m.OutputTokens = v.Output
+	}
+	return nil
 }
 
 func builtinCatalogs() (map[string][]model, error) {
@@ -52,6 +76,7 @@ func (p *Provider) models(realm string) []model {
 		for _, m := range list {
 			if m.Key != "" && !seen[m.Key] {
 				seen[m.Key] = true
+				m.defaults = p.defaults[realm+"/"+m.Key]
 				result = append(result, m)
 			}
 		}
@@ -75,12 +100,30 @@ func (p *Provider) knownModel(realm, name string) bool {
 func (p *Provider) refreshCatalog(ctx context.Context, realm string) {
 	p.mu.Lock()
 	previous := p.live[realm]
+	if previous.loading != nil {
+		p.mu.Unlock()
+		select {
+		case <-previous.loading:
+		case <-ctx.Done():
+		}
+		return
+	}
 	if time.Since(previous.at) < 5*time.Minute {
 		p.mu.Unlock()
 		return
 	}
-	p.live[realm] = catalogSnapshot{previous.values, time.Now()}
+	done := make(chan struct{})
+	p.live[realm] = catalogSnapshot{values: previous.values, loading: done}
 	p.mu.Unlock()
+	// A login or token refresh may make the first live catalog available
+	// on the next call. Don't start the cache TTL until a fetch is attempted.
+	next := previous
+	defer func() {
+		p.mu.Lock()
+		p.live[realm] = next
+		close(done)
+		p.mu.Unlock()
+	}()
 	for _, a := range p.store.snapshot() {
 		if a.Realm != realm || !a.Enabled || a.VPC != "" || !usableToken(a, time.Now()) {
 			continue
@@ -92,10 +135,37 @@ func (p *Provider) refreshCatalog(ctx context.Context, realm string) {
 		short, cancel := context.WithTimeout(ctx, 2*time.Second)
 		err := p.accountJSON(short, http.MethodGet, ep.gateway+"/qsvr/api/v3/model/list?categories=qcode", a.AccessToken, nil, &result)
 		cancel()
+		if ctx.Err() == nil {
+			next.at = time.Now()
+		}
 		if err == nil && len(result.Models) > 0 {
-			p.mu.Lock()
-			p.live[realm] = catalogSnapshot{result.Models, time.Now()}
-			p.mu.Unlock()
+			// The live endpoint can omit individual capability fields. Match
+			// on both identity fields, as Qoder sometimes reuses a model key.
+			for i := range result.Models {
+				m := &result.Models[i]
+				for _, base := range p.catalogs[realm] {
+					if m.Key != base.Key || m.Name != "" && !strings.EqualFold(m.Name, base.Name) {
+						continue
+					}
+					if m.Name == "" {
+						m.Name = base.Name
+					}
+					if m.InputTokens == 0 {
+						m.InputTokens = base.InputTokens
+					}
+					if m.OutputTokens == 0 {
+						m.OutputTokens = base.OutputTokens
+					}
+					if len(m.Context) == 0 || string(m.Context) == "null" {
+						m.Context = base.Context
+					}
+					if len(m.Thinking) == 0 || string(m.Thinking) == "null" {
+						m.Thinking = base.Thinking
+					}
+					break
+				}
+			}
+			next.values = result.Models
 		}
 		return
 	}
@@ -106,33 +176,8 @@ type ModelView struct {
 	Key         string   `json:"key"`
 	Vision      bool     `json:"vision"`
 	Reasoning   bool     `json:"reasoning"`
-	InputTokens int      `json:"max_input_tokens"`
 	PriceFactor *float64 `json:"price_factor"`
-	Efforts     []string `json:"reasoning_efforts,omitempty"`
-}
-
-// Only publish levels declared by the selected regional catalog. A
-// reasoning-capable model may support a switch but no intensity levels.
-func (m model) efforts() []string {
-	var cfg struct {
-		Disabled *struct{} `json:"disabled"`
-		Enabled  struct {
-			Efforts map[string]json.RawMessage `json:"efforts"`
-		} `json:"enabled"`
-	}
-	if json.Unmarshal(m.Thinking, &cfg) != nil {
-		return nil
-	}
-	var levels []string
-	if cfg.Disabled != nil {
-		levels = append(levels, "none")
-	}
-	for _, level := range []string{"minimal", "low", "medium", "high", "xhigh", "max"} {
-		if _, ok := cfg.Enabled.Efforts[level]; ok {
-			levels = append(levels, level)
-		}
-	}
-	return levels
+	ModelFeatures
 }
 
 func (m model) publicID() string {
@@ -154,7 +199,7 @@ func (p *Provider) Catalog(ctx context.Context, realm string) []ModelView {
 		seen[name] = true
 		result = append(result, ModelView{
 			ID: name, Key: m.Key, Vision: m.Vision, Reasoning: m.Reasoning,
-			InputTokens: m.InputTokens, PriceFactor: m.PriceFactor, Efforts: m.efforts(),
+			PriceFactor: m.PriceFactor, ModelFeatures: m.features(),
 		})
 	}
 	return result
@@ -168,7 +213,14 @@ func (p *Provider) listModels(ctx context.Context, in Input) *http.Response {
 			realms = append(realms, otherRealm(realms[0]))
 		}
 	}
-	result := make([]map[string]any, 0)
+	type entry struct {
+		ID      string `json:"id"`
+		Object  string `json:"object"`
+		Owner   string `json:"owned_by"`
+		Created int    `json:"created"`
+		ModelFeatures
+	}
+	result := make([]entry, 0)
 	seen := make(map[string]bool)
 	for _, realm := range realms {
 		for _, m := range p.Catalog(ctx, realm) {
@@ -177,14 +229,7 @@ func (p *Provider) listModels(ctx context.Context, in Input) *http.Response {
 				continue
 			}
 			seen[name] = true
-			entry := map[string]any{"id": name, "object": "model", "owned_by": "qoder", "created": 0}
-			if m.InputTokens > 0 {
-				entry["max_input_tokens"] = m.InputTokens
-			}
-			if len(m.Efforts) > 0 {
-				entry["reasoning_efforts"] = m.Efforts
-			}
-			result = append(result, entry)
+			result = append(result, entry{ID: name, Object: "model", Owner: "qoder", ModelFeatures: m.ModelFeatures})
 		}
 	}
 	return jsonResponse(http.StatusOK, realms[0], map[string]any{"object": "list", "data": result})

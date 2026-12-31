@@ -85,6 +85,7 @@ func (g *Gateway) Admin() http.Handler {
 	mux.HandleFunc("GET /admin/probe", g.withAdmin(g.probe))
 	mux.HandleFunc("GET /admin/qoder/accounts", g.withAdmin(g.qoderAccounts))
 	mux.HandleFunc("GET /admin/models", g.withAdmin(g.models))
+	mux.HandleFunc("POST /admin/models", g.withAdmin(g.modelDefaults))
 	mux.HandleFunc("POST /admin/qoder/authorize", g.withAdmin(g.qoderAction))
 	mux.HandleFunc("POST /admin/qoder/poll", g.withAdmin(g.qoderAction))
 	mux.HandleFunc("POST /admin/qoder/pat", g.withAdmin(g.qoderAction))
@@ -254,6 +255,36 @@ func (g *Gateway) probe(w http.ResponseWriter, r *http.Request, cfg *Config) {
 		return
 	}
 	jsonReply(w, http.StatusOK, health)
+}
+
+func (g *Gateway) modelDefaults(w http.ResponseWriter, r *http.Request, cfg *Config) {
+	var input struct {
+		Realm string `json:"realm"`
+		Key   string `json:"key"`
+		qoder.ModelDefaults
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	dec.DisallowUnknownFields()
+	if cfg.native == nil || dec.Decode(&input) != nil || dec.Decode(new(any)) != io.EOF || input.Realm == "" || !validRealm(input.Realm) || input.Key == "" {
+		jsonReply(w, 400, map[string]string{"error": "无效的模型设置"})
+		return
+	}
+	g.reload.Lock()
+	defer g.reload.Unlock()
+	if g.config.Load() != cfg {
+		jsonReply(w, 409, map[string]string{"error": "配置已变更，请刷新后重试"})
+		return
+	}
+	if err := cfg.native.SetDefaults(input.Realm, input.Key, input.ModelDefaults); err != nil {
+		var failure *qoder.APIError
+		if errors.As(err, &failure) {
+			jsonReply(w, failure.Status, map[string]string{"error": failure.Detail})
+		} else {
+			jsonReply(w, 500, map[string]string{"error": "保存失败"})
+		}
+		return
+	}
+	jsonReply(w, 200, map[string]bool{"ok": true})
 }
 
 func (g *Gateway) models(w http.ResponseWriter, r *http.Request, cfg *Config) {

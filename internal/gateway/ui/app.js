@@ -1,7 +1,7 @@
 import { el, all, node, stack, tile, icon, button, pairs, row, empty, press, copy, options,
   toast, date, time, region, number, tokens, credits, factor } from "./ui.js";
 import { overview } from "./chart.js";
-import { initSamples, setModels, sampleModel } from "./samples.js";
+import { initSamples, setModels, sampleModel, modelOptions } from "./samples.js";
 
 let data, accounts, page, grant = "", refreshID = 0, accountsID = 0;
 const modal = el("modal");
@@ -266,6 +266,36 @@ function editLimit(k) {
   });
 }
 
+function tokenDetail(label, stats, suffix = "") {
+  const value = tokens(stats) + suffix;
+  if (!stats?.inputs && !stats?.outputs) return value;
+  const b = button(value, "", () => {
+    const reported = stats.cache_read + stats.cache_write + stats.uncached_input;
+    const rows = [
+      ["统计范围", "本次运行 · " + number(stats.requests) + " 次请求"],
+      ["累计 Token", tokens(stats)],
+      ["输入（含缓存）", number(stats.inputs ? stats.input : null)],
+      ["输出（含思考）", number(stats.outputs ? stats.output : null)],
+      ["其中思考", number(stats.reasoning_reports ? stats.reasoning_tokens : null)],
+      ["上报缓存明细", number(stats.cache_reports) + " / " + number(stats.inputs) + " 次输入"],
+    ];
+    if (stats.cache_reports) {
+      rows.push(["缓存读取",number(stats.cache_read)],["未命中输入",number(stats.uncached_input)]);
+      if (stats.cache_write) rows.push(["缓存写入",number(stats.cache_write)]);
+      if (reported) rows.push(["输入命中率",number(+(stats.cache_read*100/reported).toFixed(2))+"%"]);
+      if (stats.cache_reports === stats.inputs && stats.inputs === stats.outputs) {
+        rows.push(["未命中输入 + 输出",number(stats.uncached_input + stats.output)]);
+      }
+    }
+    rows.push(["上游回传积分",credits(stats)]);
+    pairs("details",rows);
+    show("details",label + " · Token 明细");
+  }, "token-detail");
+  b.title = "查看 " + label + " 的 Token 明细";
+  b.setAttribute("aria-label",b.title+"，"+value);
+  return b;
+}
+
 function renderKeys() {
   const list = el("keys");
   list.replaceChildren();
@@ -277,7 +307,7 @@ function renderKeys() {
     const desc = k.name ? "sk-hub-••••" + k.suffix + template : k.secret_env;
     const title = stack(k.name || k.id, desc);
     if (k.name) title.title = k.id + "　创建于 " + date(k.created_at);
-    const usage = stack(number(stats?.requests || 0) + " 次请求",tokens(stats) + " Token");
+    const usage = stack(number(stats?.requests || 0) + " 次请求",tokenDetail(k.name || k.id,stats," Token"));
     usage.title = "本次运行";
     const end = k.name ? button("撤销", "", () => {
       el("revoke-message").textContent = "确定撤销「" + k.name + "」？所有使用它的新请求将立即被拒绝，撤销后无法恢复。";
@@ -374,7 +404,7 @@ function accountItem(a, compact) {
     toast(quotaErrors.get(a.id) || "额度已更新");
   }),"quiet");
   const extra = node("div","account-meta",
-    stack("凭证有效期",date(a.expires_at)), stack("本次运行",tokens(stats)+" Token · "+credits(stats)+" 积分"),
+    stack("凭证有效期",date(a.expires_at)), stack("本次运行",tokenDetail(label,stats," Token · "+credits(stats)+" 积分")),
     stack("额度更新时间",date(stamp)), refreshCredential,getQuota);
   if (hasOwn && q.shared) extra.prepend(quotaMeter(q.shared,"共享 · "));
   return node("div","account-detail", line, extra);
@@ -481,6 +511,29 @@ for (const b of all("#regions button")) b.onclick = () => { press(b); void loadC
 el("sample-realm").onchange = () => loadCatalog();
 el("filter-model").oninput = () => loadCatalog();
 
+function editModel(m, realm) {
+  const opts = modelOptions(m, true);
+  options("default-context",opts.windows,String(m.gateway_defaults?.context || 0));
+  options("default-effort",opts.efforts,m.gateway_defaults?.effort || "");
+  el("default-context-label").hidden = opts.windows.length === 1;
+  el("default-effort-label").hidden = opts.efforts.length === 1;
+  el("model-scope").textContent = region(realm) + " · " + m.key +
+    (m.context_window_default ? "　Qoder 默认窗口 " + m.context_window_default : "") +
+    (m.catalog_max_input_tokens ? "　目录原始输入值 " + number(m.catalog_max_input_tokens) : "");
+  el("defaults-reset").onclick = () => {
+    el("default-context").value = "0";
+    el("default-effort").value = "";
+  };
+  submit("model-settings", async () => {
+    await api("models", {realm, key:m.key, context:Number(el("default-context").value), effort:el("default-effort").value});
+    catalogs.delete(realm);
+    modal.close();
+    await loadCatalog();
+    toast("已保存 " + m.id + " 的网关默认值");
+  });
+  show("model-settings",m.id + " 设置");
+}
+
 async function loadCatalog() {
   const v = ++catalogVersion;
   const apiPage = page === "api";
@@ -502,6 +555,7 @@ async function loadCatalog() {
       el("check-route").hidden = true;
       el("sample-model").disabled = true;
       el("effort-label").hidden = true;
+      el("window-label").hidden = true;
       el("sample-tip").textContent = "正在读取模型目录…";
     }
     try {
@@ -528,9 +582,13 @@ async function loadCatalog() {
   if (!matches.length) empty("catalog",term ? "没有匹配的模型，请更换关键词" : "该区域暂无启用的模型");
   for (const m of matches) {
     const usage = data.usage.by_model?.[realm + "/" + m.id];
-    const reasoning = m.reasoning_efforts?.length || m.reasoning;
-    const title = stack(m.id,[m.key,m.vision && "视觉",reasoning && "推理"].filter(Boolean).join(" · "));
+    const effort = m.gateway_defaults?.effort || m.reasoning_default_effort;
+    const reasoning = effort === "none" ? "思考关闭" : effort ? "思考 " + effort : (m.reasoning_efforts?.length || m.reasoning) && "推理";
+    const title = stack(m.id,[m.key,m.vision && "视觉",reasoning].filter(Boolean).join(" · "));
     const model = node("div","model-name",title,button("复制模型 ID","copy",() => copy(m.id)));
+    if (m.context_windows?.length || m.reasoning_efforts?.length) {
+      model.append(button("设置 " + m.id,"settings",() => editModel(m, realm)));
+    }
     const apply = button("填入模板","",() => {
       el("sample-realm").value = realm;
       if (el("sample-path").value === "/v1/models") el("sample-path").value = "/v1/chat/completions";
@@ -540,12 +598,12 @@ async function loadCatalog() {
       el("sample-path").focus({preventScroll:true});
       el("sample-options").scrollIntoView({block:"center"});
     },"quiet");
-    row("catalog", model, m.max_input_tokens ? number(m.max_input_tokens) : "—",factor(m), tokens(usage),credits(usage),apply);
+    row("catalog", model, m.max_input_tokens ? number(m.max_input_tokens) : "—",factor(m), tokenDetail(m.id,usage),credits(usage),apply);
     const cells = el("catalog").lastElementChild.cells;
     const labels = el("catalog").closest("table").tHead.rows[0].cells;
     for (let i = 1; i <= 4; i++) cells[i].dataset.title = labels[i].textContent;
   }
-  tip.textContent = region(realm) + "目录共 " + items.length + " 个已启用模型。倍率来自 Qoder 目录，实际可用性取决于路由与账号。Token 和积分仅累计本次运行上游已回传的数值，未回传显示为 —。";
+  tip.textContent = region(realm) + "目录共 " + items.length + " 个已启用模型。点击齿轮设置默认窗口和思考强度，窗口自动取可选最大值。倍率来自 Qoder，Token 和积分仅统计本次运行上游已回传的数据。";
 }
 const outcomes = {http_complete:"HTTP 响应完整", gateway_error:"网关错误", client_closed:"客户端断开", response_interrupted:"响应中断", stream_error:"流内错误"};
 function renderLogs() {
@@ -564,7 +622,12 @@ function renderLogs() {
         ["请求区域",region(r.realm)],["上游区域",r.actual_realm ? region(r.actual_realm) : "未报告"],
         ["账号",r.usage.account],["HTTP 结果",r.status + " · " + (outcomes[r.outcome] || r.outcome) + (streamError ? " " + streamError : "")],
         ["响应头耗时",r.header_ms == null ? "—" : r.header_ms+" ms"],["总耗时",r.elapsed_ms+" ms"],
-        ["输入 / 输出",number(r.usage.input)+" / "+number(r.usage.output)],["积分",number(r.usage.credits)],
+        ["发送窗口",number(r.usage.context_window)],
+        ["思考请求 / 发送",(r.usage.requested_effort || "—")+" / "+(r.usage.sent_effort || "—")],
+        ["输入 / 输出",number(r.usage.input)+" / "+number(r.usage.output)],
+        ["缓存读 / 写",number(r.usage.cache_read)+" / "+number(r.usage.cache_write)],
+        ["未命中输入",number(r.usage.uncached_input)],["输出中含思考",number(r.usage.reasoning_tokens)],
+        ["积分",number(r.usage.credits)],
       ]);
       show("details","请求 #" + r.id);
     });

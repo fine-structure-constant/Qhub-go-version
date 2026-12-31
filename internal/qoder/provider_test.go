@@ -48,6 +48,8 @@ func TestNativeInferenceRefreshAndProtocols(t *testing.T) {
 	var refreshed atomic.Int64
 	p := mockProvider(t, dir, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/qsvr/api/v3/model/list":
+			_, _ = io.WriteString(w, `{"qcode":[]}`)
 		case "/api/v1/jobToken/refresh":
 			var body map[string]string
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body["refresh_token"] != "jrt-old" {

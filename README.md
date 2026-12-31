@@ -26,9 +26,10 @@ go build -o ./qoder-hub ./cmd/qoder-hub
 
 1. 使用用户名 `admin` 和管理密钥 `HUB_ADMIN_KEY` 的值登录。在「网关概览」添加 Qoder 账号，展开「运行与配置」可查看配置来源或重读配置。
 2. 在「API 管理」创建密钥，可选填累计积分上限。完整密钥只显示一次，复制后将它设为客户端环境变量 `QODER_API_KEY`。在「账号管理」查看 Qoder 账号已用、总额度和剩余积分。
-3. 在「模型与用量」选择区域和模型，点击「填入模板」。可复制 cURL、PowerShell 或 Python 示例，也可先预览路由。
+3. 在「模型与用量」选择区域，点击模型旁的齿轮设置上下文窗口和思考强度，保存后立即生效。点击「填入模板」可为单次调用选择其他档位，复制 cURL、PowerShell 或 Python 示例。
+4. 在概览、账号、模型或密钥的用量中查看缓存读取和未命中输入。累计 Token 包含多轮重复使用的历史。详见 [DSH 会话对账方法](docs/dsh-usage.md)。
 
-升级时原始 `HUB_PERSONAL_KEY` 停用。仍使用它的客户端请换成控制台签发的新密钥。以前在控制台创建的密钥继续有效。迁移时保留 `hub.json.keys.local.json` 和 `hub.json.credits.local.json`，配置目录需可写。参见[密钥与用量](docs/go-gateway.md#控制台密钥与用量)、[DeepSeek Harness 接入](docs/go-gateway.md#deepseek-harness-与思考强度)与[界面验证记录](design/index.html)。
+升级时原始 `HUB_PERSONAL_KEY` 停用。仍使用它的客户端请换成控制台签发的新密钥。以前在控制台创建的密钥继续有效。迁移时保留 `hub.json.keys.local.json`、`hub.json.credits.local.json` 和已有的 `hub.json.models.local.json`，配置目录需可写。参见[密钥与用量](docs/go-gateway.md#控制台密钥与用量)、[DeepSeek Harness 接入](docs/go-gateway.md#deepseek-harness-与思考强度)与[界面验证记录](design/index.html)。
 
 如需[校园网 IP 直连](docs/go-gateway.md#校园网-ip-直连)，在 `hub.json` 中设置 `"listen": "0.0.0.0:8790"`，省略 `admin_listen` 并重启。访问 `http://服务器内网IP:8790/dashboard/`。请限制允许访问的来源，默认仍只监听本机。
 

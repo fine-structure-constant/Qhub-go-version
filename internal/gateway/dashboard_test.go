@@ -134,3 +134,28 @@ func TestActivityRollup(t *testing.T) {
 		t.Fatal("previous hour retained")
 	}
 }
+
+func TestCachedUsageRollup(t *testing.T) {
+	var usage usageStats
+	var meter qoder.Meter
+	// Multiple cumulative frames and two names for the same cached prefix.
+	frame := map[string]any{"prompt_tokens": 211083.0, "prompt_cache_hit_tokens": 210944.0, "cached_tokens": 210944.0}
+	meter.Observe(frame)
+	meter.Observe(frame)
+	meter.Observe(map[string]any{"completion_tokens": 203.0, "reasoning_tokens": 45.0, "credits": 0.25})
+	row := requestTrace{ActualRealm: "cn", KeyID: "client", Usage: meter.Snapshot(), Status: 200, Outcome: "http_complete"}
+	row.Usage.Model, row.Usage.Account = "DeepSeek-Flash", "example"
+	usage.add(row, time.Unix(60, 0))
+	for _, c := range []counters{usage.counters, usage.ByKey["client"], usage.ByAccount["example"], usage.ByModel["cn/DeepSeek-Flash"], usage.Minutes[1].counters} {
+		if c.Input != 211083 || c.Output != 203 || c.CacheReads != 210944 || c.Uncached != 139 ||
+			c.Reasoning != 45 || c.Credits != 0.25 || c.CacheReports != 1 || c.ReasoningReports != 1 {
+			t.Fatal(c)
+		}
+	}
+	var unknown qoder.Meter
+	unknown.Observe(map[string]any{"prompt_tokens": 5.0})
+	usage.add(requestTrace{Usage: unknown.Snapshot()}, time.Unix(60, 0))
+	if usage.Input != 211088 || usage.Inputs != 2 || usage.CacheReports != 1 || usage.Uncached != 139 {
+		t.Fatal("treated unreported cache use as a miss")
+	}
+}

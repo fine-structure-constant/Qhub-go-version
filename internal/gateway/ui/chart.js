@@ -1,4 +1,4 @@
-import { el, all, number, credits, date, time, press } from "./ui.js";
+import { el, all, node, number, credits, date, time, press } from "./ui.js";
 
 const canvas = el("chart"), tip = el("point");
 const metrics = all("[data-series]");
@@ -15,6 +15,22 @@ export function overview(data) {
   state = data;
   const usage = data.usage;
   const runtime = data.runtime;
+  const breakdown = el("usage-breakdown");
+  breakdown.replaceChildren();
+  breakdown.hidden = !usage.inputs;
+  const reported = usage.cache_read + usage.cache_write + usage.uncached_input;
+  const partial = usage.cache_reports < usage.inputs;
+  const detail = (name,value) => breakdown.append(node("span","",name+" ",node("strong","",value)));
+  if (usage.cache_reports) {
+    detail("缓存读取",number(usage.cache_read));
+    if (usage.cache_write) detail("缓存写入",number(usage.cache_write));
+    detail("未命中输入",number(usage.uncached_input));
+    if (reported) detail("输入命中率",number(+(100*usage.cache_read/reported).toFixed(2))+"%");
+    if (!partial && usage.outputs===usage.inputs) detail("未命中输入 + 输出",number(usage.uncached_input+usage.output));
+    if (partial) detail("缓存上报",number(usage.cache_reports)+" / "+number(usage.inputs)+" 次");
+  } else if (usage.inputs) breakdown.append("上游未报告输入缓存明细");
+  if (usage.reasoning_reports) detail("输出中含思考",number(usage.reasoning_tokens));
+  breakdown.title = "输入已包含缓存读取与写入，思考计入输出。各项仅累计上游已上报的数据。";
   el("started").textContent = "本次运行 · " + date(runtime.started_at) + " 起";
   el("total-cost").textContent = usage.requests && !usage.charges ? number(usage.requests) + " 次请求" :
     "已用 " + (usage.requests ? credits(usage) : "0") + " 积分";

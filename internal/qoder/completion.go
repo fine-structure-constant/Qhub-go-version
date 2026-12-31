@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"strconv"
 	"strings"
@@ -24,6 +25,17 @@ func (p *Provider) Call(ctx context.Context, in Input) (*http.Response, error) {
 	if in.Path == "/v1/messages/count_tokens" {
 		return jsonResponse(http.StatusOK, "", object{"input_tokens": countInput(req)}), nil
 	}
+	if len(in.Headers.Values("X-QD-Context")) > 1 {
+		return nil, &APIError{400, "provide only one X-QD-Context value"}
+	}
+	// New live-only models should work even if the client never listed them.
+	if !p.knownModel("cn", req.Model) && !p.knownModel("intl", req.Model) {
+		for _, realm := range []string{"cn", "intl"} {
+			if in.Realm == "" || in.Realm == realm {
+				p.refreshCatalog(ctx, realm)
+			}
+		}
+	}
 	tried := map[string]bool{}
 	var last error
 	for range p.attemptLimit() {
@@ -37,6 +49,7 @@ func (p *Provider) Call(ctx context.Context, in Input) (*http.Response, error) {
 			last = &APIError{503, "a Qoder account needs authorization"}
 			continue
 		}
+		p.refreshCatalog(ctx, a.Realm)
 		m := p.lookup(a.Realm, req.Model)
 		if m.Key == "" {
 			last = &APIError{400, "the requested model is absent from the Qoder catalog for this realm"}
@@ -48,10 +61,35 @@ func (p *Provider) Call(ctx context.Context, in Input) (*http.Response, error) {
 		if m.Name == "" {
 			m.Name = m.Key
 		}
-		body, err := requestBody(req, a, m, in.Tenant)
+		f := m.features()
+		contextTokens, err := f.contextFor(in.Headers.Get("X-QD-Context"))
 		if err != nil {
 			return nil, err
 		}
+		requested := text(req.Params["reasoning_effort"])
+		if requested == "" && req.ThinkingEnabled {
+			requested = "enabled"
+		}
+		effort, err := f.effortFor(requested, m.deepSeek())
+		if err != nil {
+			return nil, err
+		}
+		// Resolve from the original request on every account/realm attempt.
+		m.InputTokens = contextTokens
+		outgoing := req
+		outgoing.Params = maps.Clone(req.Params)
+		if n, ok := req.Params["max_tokens"].(float64); ok && f.OutputTokens > 0 {
+			outgoing.Params["max_tokens"] = min(n, float64(f.OutputTokens))
+		}
+		delete(outgoing.Params, "reasoning_effort")
+		if effort != "" {
+			outgoing.Params["reasoning_effort"] = effort
+		}
+		body, err := requestBody(outgoing, a, m, in.Tenant)
+		if err != nil {
+			return nil, err
+		}
+		in.Meter.setParameters(contextTokens, requested, effort)
 		upstream, err := p.postInference(ctx, a, m.Key, body)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -79,7 +117,20 @@ func (p *Provider) Call(ctx context.Context, in Input) (*http.Response, error) {
 			}
 		}
 		in.Meter.selectAccount(m.publicID(), a.UID)
-		return p.complete(upstream, a, req, in)
+		reply, err := p.complete(upstream, a, req, in)
+		if err == nil {
+			if contextTokens > 0 {
+				reply.Header.Set("X-QD-Context", strconv.Itoa(contextTokens))
+			}
+			if requested == "" {
+				requested = "absent"
+			}
+			if effort == "" {
+				effort = "absent"
+			}
+			reply.Header.Set("X-Qoder-Reasoning-Effort", "requested="+requested+"; sent="+effort)
+		}
+		return reply, err
 	}
 	if last == nil {
 		last = &APIError{503, "no eligible Qoder account for the requested route"}
@@ -291,8 +342,21 @@ func newCompletion(id, model, path string) *completion {
 
 func (c *completion) consume(chunk object) error {
 	if usage, ok := chunk["usage"].(object); ok {
+		// Chunks may carry disjoint parts of usage. Merge cumulative
+		// snapshots by field, never by addition.
+		for key, v := range usage {
+			if nested, ok := v.(object); ok {
+				if old, ok := c.usage[key].(object); ok {
+					maps.Copy(old, nested)
+					continue
+				}
+			}
+			if v != nil {
+				c.usage[key] = v
+			}
+		}
 		c.meter.Observe(usage)
-		c.usage = usage
+		chunk["usage"] = c.chatUsage()
 	}
 	for _, choice := range objects(chunk["choices"]) {
 		if stop := text(choice["finish_reason"]); stop != "" {
@@ -510,8 +574,16 @@ func (c *completion) response(status string, output []object) object {
 		value["incomplete_details"] = object{"reason": "max_output_tokens"}
 	}
 	if status == "completed" || status == "incomplete" {
-		value["usage"] = object{"input_tokens": c.tokens("prompt_tokens"), "output_tokens": c.tokens("completion_tokens"),
+		usage := object{"input_tokens": c.tokens("prompt_tokens"), "output_tokens": c.tokens("completion_tokens"),
 			"total_tokens": c.tokens("prompt_tokens") + c.tokens("completion_tokens")}
+		read, write, reasoning := details(c.usage)
+		if read != nil || write != nil {
+			usage["input_tokens_details"] = cacheDetails(nil, read, write)
+		}
+		if reasoning != nil {
+			usage["output_tokens_details"] = object{"reasoning_tokens": *reasoning}
+		}
+		value["usage"] = usage
 	}
 	return value
 }
@@ -535,12 +607,52 @@ func (c *completion) stopReason() string {
 }
 
 func (c *completion) tokens(key string) int {
-	n, _ := c.usage[key].(float64)
-	return int(n)
+	return int(countValue(tokenCount(c.usage[key])))
+}
+
+func cacheDetails(base object, read, write *int64) object {
+	out := object{}
+	maps.Copy(out, base)
+	if read != nil {
+		out["cached_tokens"] = *read
+	}
+	if write != nil {
+		out["cache_write_tokens"] = *write
+	}
+	return out
+}
+
+func (c *completion) chatUsage() object {
+	out := maps.Clone(c.usage)
+	read, write, reasoning := details(c.usage)
+	if read != nil || write != nil {
+		base, _ := out["prompt_tokens_details"].(object)
+		out["prompt_tokens_details"] = cacheDetails(base, read, write)
+	}
+	if reasoning != nil {
+		base, _ := out["completion_tokens_details"].(object)
+		extra := object{}
+		maps.Copy(extra, base)
+		extra["reasoning_tokens"] = *reasoning
+		out["completion_tokens_details"] = extra
+	}
+	return out
 }
 
 func (c *completion) anthropicUsage() object {
-	return object{"input_tokens": c.tokens("prompt_tokens"), "output_tokens": c.tokens("completion_tokens")}
+	input := int64(c.tokens("prompt_tokens"))
+	read, write, _ := details(c.usage)
+	out := object{"input_tokens": input, "output_tokens": c.tokens("completion_tokens")}
+	if cached := countValue(read) + countValue(write); cached <= input {
+		out["input_tokens"] = input - cached
+		if read != nil {
+			out["cache_read_input_tokens"] = *read
+		}
+		if write != nil {
+			out["cache_creation_input_tokens"] = *write
+		}
+	}
+	return out
 }
 
 func (c *completion) final() object {
@@ -586,6 +698,6 @@ func (c *completion) final() object {
 			message["reasoning_content"] = c.reasoning.String()
 		}
 		return object{"id": c.id, "object": "chat.completion", "model": c.model, "created": c.created,
-			"choices": []object{{"index": 0, "finish_reason": c.stop, "message": message}}, "usage": c.usage}
+			"choices": []object{{"index": 0, "finish_reason": c.stop, "message": message}}, "usage": c.chatUsage()}
 	}
 }
