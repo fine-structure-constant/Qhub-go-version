@@ -74,7 +74,7 @@ func TestNativeInferenceRefreshAndProtocols(t *testing.T) {
 			for _, chunk := range []string{
 				`{"choices":[{"delta":{"role":"assistant","content":"你好"}}]}`,
 				`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_ping","function":{"name":"ping","arguments":"{\"value\":"}}]}}]}`,
-				`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"1}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":5,"completion_tokens":3}}`,
+				`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"1}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":5,"completion_tokens":3,"credits":0.25}}`,
 				"[DONE]",
 			} {
 				data, _ := json.Marshal(object{"statusCodeValue": 200, "body": chunk})
@@ -92,12 +92,18 @@ func TestNativeInferenceRefreshAndProtocols(t *testing.T) {
 		{"/v1/messages", `{"model":"Qwen3.8-Flash","messages":[{"role":"user","content":"go"}],"stream":true}`, "event: message_stop"},
 	}
 	for _, test := range tests {
-		reply, err := p.Call(ctx, Input{Path: test.path, Tenant: "personal", Body: []byte(test.body)})
+		var meter Meter
+		reply, err := p.Call(ctx, Input{Path: test.path, Tenant: "personal", Body: []byte(test.body), Meter: &meter})
 		if err != nil {
 			t.Fatalf("%s: %v", test.path, err)
 		}
 		raw, err := io.ReadAll(reply.Body)
 		reply.Body.Close()
+		report := meter.Snapshot()
+		if report.Model != "Qwen3.8-Flash" || report.Account != "old" || report.Credits == nil || *report.Credits != 0.25 ||
+			report.Input == nil || *report.Input != 5 || report.Output == nil || *report.Output != 3 {
+			t.Errorf("missing native usage for %s", test.path)
+		}
 		if err != nil || !strings.Contains(string(raw), test.contains) || !strings.Contains(string(raw), "ping") || !strings.Contains(string(raw), "你好") {
 			t.Fatalf("%s: incomplete response %s (%v)", test.path, raw, err)
 		}
@@ -190,8 +196,36 @@ func TestAccountScheduleKeepsTiersAndKeyScope(t *testing.T) {
 	if _, found := p.choose(Input{Tenant: "personal"}, "auto", "example", map[string]bool{"cn": true}); found {
 		t.Fatal("account fallback bypassed key scope")
 	}
+	if _, found := p.choose(Input{Tenant: "issued", PolicyKey: "personal"}, "auto", "example", map[string]bool{"cn": true}); found {
+		t.Fatal("managed key bypassed the template account scope")
+	}
 	backup, ok := p.choose(Input{Tenant: "another"}, "auto", "", map[string]bool{"cn": true})
 	if !ok || backup.UID != "intl" {
 		t.Fatal("unrestricted request did not use fallback account")
 	}
+}
+
+func TestAdminCatalogAndAccountSnapshot(t *testing.T) {
+	dir := t.TempDir()
+	writeFixture(t, dir, "demo.json", `{"uid":"demo","credits":{"remain":42,"remain_effective":0,"updated_at":1800000000,"other":"private"}}`)
+	p, err := New(Settings{AccountsDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.CloseIdleConnections()
+	a := p.Accounts()[0]
+	if a.Balance == nil || *a.Balance != 0 || a.BalanceAt == nil || a.BalanceAt.Unix() != 1800000000 {
+		t.Fatal("snapshot lost zero or timestamp")
+	}
+	for _, m := range p.Catalog(context.Background(), "intl") {
+		if m.ID == "auto" {
+			t.Fatal("disabled entry exposed")
+		}
+	}
+	for _, m := range p.Catalog(context.Background(), "cn") {
+		if m.Key == "qfmodel" && m.PriceFactor != nil && *m.PriceFactor == 0 {
+			return
+		}
+	}
+	t.Fatal("zero multiplier not retained")
 }

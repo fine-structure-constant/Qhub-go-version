@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"qoderhub/internal/privatefile"
 )
 
 type account struct {
@@ -34,18 +36,51 @@ type account struct {
 	Expires      time.Time `json:"-"`
 	path         string
 	raw          map[string]json.RawMessage
+	quota        *quotaSnapshot
 }
 
 type AccountView struct {
-	ID      string     `json:"id"`
-	Name    string     `json:"name"`
-	Group   string     `json:"group,omitempty"`
-	Realm   string     `json:"realm"`
-	Source  string     `json:"source,omitempty"`
-	Enabled bool       `json:"enabled"`
-	Ready   bool       `json:"ready"`
-	Expires *time.Time `json:"expires_at,omitempty"`
-	Issues  string     `json:"issue,omitempty"`
+	ID        string         `json:"id"`
+	Name      string         `json:"name"`
+	Group     string         `json:"group,omitempty"`
+	Realm     string         `json:"realm"`
+	Source    string         `json:"source,omitempty"`
+	Enabled   bool           `json:"enabled"`
+	Ready     bool           `json:"ready"`
+	Expires   *time.Time     `json:"expires_at,omitempty"`
+	Issues    string         `json:"issue,omitempty"`
+	Balance   *float64       `json:"balance,omitempty"`
+	BalanceAt *time.Time     `json:"balance_at,omitempty"`
+	Quota     *quotaSnapshot `json:"quota,omitempty"`
+}
+
+func (a account) creditBalance() (*float64, *time.Time) {
+	if q := a.quota; q != nil {
+		balance := q.Remaining
+		if q.Shared != nil && q.Shared.Remaining != nil {
+			if balance == nil {
+				balance = q.Shared.Remaining
+			} else {
+				balance = sumParts(balance, q.Shared.Remaining)
+			}
+		}
+		return balance, q.Updated
+	}
+	var credits struct {
+		Remaining *float64        `json:"remain"`
+		Effective *float64        `json:"remain_effective"`
+		Updated   json.RawMessage `json:"updated_at"`
+	}
+	if json.Unmarshal(a.raw["credits"], &credits) != nil {
+		return nil, nil
+	}
+	if credits.Effective != nil {
+		credits.Remaining = credits.Effective
+	}
+	if at := expiry(credits.Updated); !at.IsZero() {
+		return credits.Remaining, &at
+	}
+	return credits.Remaining, nil
 }
 
 type accountStore struct {
@@ -200,7 +235,7 @@ func (s *accountStore) saveLocked(item account) error {
 	if err != nil {
 		return err
 	}
-	if err := savePrivate(item.path, append(encoded, '\n')); err != nil {
+	if err := privatefile.Save(item.path, append(encoded, '\n')); err != nil {
 		return err
 	}
 	if _, found := s.accounts[item.UID]; !found {
@@ -217,26 +252,6 @@ func reservedID(id string) bool {
 		return true
 	}
 	return false
-}
-
-func savePrivate(filename string, content []byte) error {
-	dir := filepath.Dir(filename)
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return err
-	}
-	temp, err := os.CreateTemp(dir, ".qoder-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(temp.Name())
-	_, writeErr := temp.Write(content)
-	if writeErr == nil {
-		writeErr = temp.Sync()
-	}
-	if err := errors.Join(writeErr, temp.Close()); err != nil {
-		return err
-	}
-	return os.Rename(temp.Name(), filename)
 }
 
 func (s *accountStore) installationID() (string, error) {
@@ -262,7 +277,7 @@ func (s *accountStore) installationID() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := savePrivate(filename, []byte(id+"\n")); err != nil {
+	if err := privatefile.Save(filename, []byte(id+"\n")); err != nil {
 		return "", err
 	}
 	s.deviceID = id

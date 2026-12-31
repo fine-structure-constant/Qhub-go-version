@@ -29,6 +29,8 @@ type Gateway struct {
 	started  time.Time
 	client   *http.Client
 	activity activity
+	credits  *creditBook
+	sessions adminSessions
 	log      *slog.Logger
 }
 
@@ -40,6 +42,7 @@ func New(cfg *Config, logger *slog.Logger) *Gateway {
 	transport.MaxIdleConnsPerHost = 16
 	g := &Gateway{
 		started: time.Now(),
+		credits: openCreditBook(cfg.path + ".credits.local.json"),
 		client: &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		}},
@@ -102,12 +105,21 @@ func (g *Gateway) servePublic(w http.ResponseWriter, r *http.Request) {
 		ID: g.sequence.Add(1), Time: start.UTC(), Path: ep.path, KeyID: keyID, Revision: cfg.revision,
 	}
 	w.Header().Set("X-Gateway-Request-ID", traceID(t.ID))
+	var meter qoder.Meter
+	var metered bool
 	defer func() {
+		t.Usage = meter.Snapshot()
+		if t.Outcome == "http_complete" && t.Usage.StreamError != 0 {
+			t.Outcome = "stream_error"
+		}
+		if metered && !g.credits.finish(keyID, t) {
+			g.log.Error("credit ledger write failed", "id", t.ID)
+		}
 		t.ElapsedMS = time.Since(start).Milliseconds()
 		g.activity.add(t)
 		g.log.Info("request", "id", t.ID, "path", t.Path, "key", t.KeyID, "model", t.Model,
 			"route", t.Route, "upstream", t.Upstream, "realm", t.ActualRealm, "status", t.Status,
-			"outcome", t.Outcome, "ms", t.ElapsedMS, "attempts", t.Attempts)
+			"outcome", t.Outcome, "stream_error", t.Usage.StreamError, "ms", t.ElapsedMS, "attempts", t.Attempts)
 	}()
 
 	query, err := url.ParseQuery(r.URL.RawQuery)
@@ -135,7 +147,14 @@ func (g *Gateway) servePublic(w http.ResponseWriter, r *http.Request) {
 		fail(w, ep, &t, http.StatusForbidden, decision.Reason)
 		return
 	}
-	resp, err := g.open(ctx, cfg, decision, r.Header, ep, forwardedQuery(query, ep, decision.Realm), raw, &t)
+	if ep.method == http.MethodPost && ep.path != "/v1/messages/count_tokens" {
+		if status, message := g.credits.begin(keyID); status != 0 {
+			fail(w, ep, &t, status, message)
+			return
+		}
+		metered = true
+	}
+	resp, err := g.open(ctx, cfg, decision, r.Header, ep, forwardedQuery(query, ep, decision.Realm), raw, &t, &meter)
 	if err != nil {
 		if r.Context().Err() != nil {
 			t.Status, t.Outcome = 499, "client_closed"
@@ -163,6 +182,9 @@ func (g *Gateway) servePublic(w http.ResponseWriter, r *http.Request) {
 	headerMS := time.Since(start).Milliseconds()
 	t.HeaderMS = &headerMS
 	t.Outcome = "http_complete"
+	if !cfg.backends[t.Upstream].native && t.Status < 300 && ep.method == http.MethodPost && ep.path != "/v1/messages/count_tokens" {
+		observeUsage(resp, &meter)
+	}
 	if err := relay(w, resp); err != nil {
 		t.Outcome = "response_interrupted"
 		if r.Context().Err() != nil {
@@ -312,7 +334,7 @@ var forwardedHeaders = []string{
 }
 
 func (g *Gateway) open(ctx context.Context, cfg *Config, decision Decision, headers http.Header,
-	ep endpoint, query string, body []byte, t *requestTrace) (*http.Response, error) {
+	ep endpoint, query string, body []byte, t *requestTrace, meter *qoder.Meter) (*http.Response, error) {
 	var err error
 	for _, id := range decision.Upstreams {
 		item := cfg.backends[id]
@@ -322,6 +344,7 @@ func (g *Gateway) open(ctx context.Context, cfg *Config, decision Decision, head
 			t.Upstream = id
 			return cfg.native.Call(ctx, qoder.Input{
 				Path: ep.path, Realm: decision.Realm, Tenant: t.KeyID, Query: values, Headers: headers, Body: body,
+				PolicyKey: cfg.policyKey(t.KeyID), Meter: meter,
 			})
 		}
 		target := *item.origin

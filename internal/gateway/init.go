@@ -26,19 +26,16 @@ func InitConfig(filename string) error {
 	settings := fileConfig{
 		Listen: "127.0.0.1:8790", AdminPath: "/dashboard", SecretsFile: secretName,
 		AdminKeyEnv: "HUB_ADMIN_KEY", MaxInflight: 8, MaxBodyMiB: 16, Timeout: "15m",
-		Keys:      []keyConfig{{ID: "personal", SecretEnv: "HUB_PERSONAL_KEY"}},
+		Keys:      []keyConfig{},
 		Upstreams: []upstreamConfig{{ID: "qoder", Type: "qoder"}},
-		Routes:    []routeConfig{{ID: "qoder-default", Model: "*", Keys: []string{"personal"}, Upstreams: []string{"qoder"}}},
+		Routes:    []routeConfig{{ID: "qoder-default", Model: "*", Upstreams: []string{"qoder"}}},
 		Qoder:     qoder.Settings{AccountsDir: "accounts", DefaultRealm: "cn"},
 	}
-	keys := make(map[string]string)
-	for _, name := range []string{settings.AdminKeyEnv, settings.Keys[0].SecretEnv} {
-		var value [32]byte
-		if _, err := rand.Read(value[:]); err != nil {
-			return err
-		}
-		keys[name] = hex.EncodeToString(value[:])
+	var value [32]byte
+	if _, err := rand.Read(value[:]); err != nil {
+		return err
 	}
+	keys := map[string]string{settings.AdminKeyEnv: hex.EncodeToString(value[:])}
 	dir := filepath.Dir(filename)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err

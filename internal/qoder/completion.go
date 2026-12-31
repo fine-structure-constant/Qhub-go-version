@@ -78,7 +78,8 @@ func (p *Provider) Call(ctx context.Context, in Input) (*http.Response, error) {
 				return nil, &APIError{502, "Qoder inference returned HTTP " + strconv.Itoa(upstream.StatusCode)}
 			}
 		}
-		return p.complete(upstream, a, req, in.Path)
+		in.Meter.selectAccount(m.publicID(), a.UID)
+		return p.complete(upstream, a, req, in)
 	}
 	if last == nil {
 		last = &APIError{503, "no eligible Qoder account for the requested route"}
@@ -105,13 +106,14 @@ func jsonResponse(status int, realm string, body any) *http.Response {
 	}
 }
 
-func (p *Provider) complete(upstream *http.Response, a account, req chatRequest, path string) (*http.Response, error) {
+func (p *Provider) complete(upstream *http.Response, a account, req chatRequest, in Input) (*http.Response, error) {
 	id, err := randomUUID()
 	if err != nil {
 		upstream.Body.Close()
 		return nil, err
 	}
-	out := newCompletion(id, req.Model, path)
+	out := newCompletion(id, req.Model, in.Path)
+	out.meter = in.Meter
 	if !req.Stream {
 		defer upstream.Body.Close()
 		if err := readQoderStream(upstream.Body, out.consume, nil); err != nil {
@@ -133,6 +135,10 @@ func (p *Provider) complete(upstream *http.Response, a account, req chatRequest,
 			return err
 		}); err != nil {
 			p.noteStreamError(a, err)
+			var failure *APIError
+			if errors.As(err, &failure) {
+				out.meter.failStream(failure.Status)
+			}
 			_ = out.fail(err)
 			return
 		}
@@ -180,7 +186,12 @@ func readQoderStream(reader io.Reader, consume func(object) error, heartbeat fun
 			if status == "429" || status == "403" && bytes.Contains(envelope["body"], []byte("10605")) {
 				code = http.StatusTooManyRequests
 			}
-			return &APIError{code, "Qoder inference stream reported status " + safeStatus(status)}
+			detail := "Qoder inference stream reported status " + safeStatus(status)
+			if status == "400" {
+				code = http.StatusBadRequest
+				detail += inputHint(envelope["body"])
+			}
+			return &APIError{code, detail}
 		}
 		if body, ok := envelope["body"]; ok {
 			var inner string
@@ -220,6 +231,25 @@ func readQoderStream(reader io.Reader, consume func(object) error, heartbeat fun
 	return nil
 }
 
+// The upstream detail can quote messages or tool results. Only return fixed
+// hints when the error mentions a known parameter.
+func inputHint(body []byte) string {
+	s := strings.ToLower(string(body))
+	switch {
+	case strings.Contains(s, "reasoning_content"):
+		return " (check reasoning_content in assistant history)"
+	case strings.Contains(s, "reasoning_effort"):
+		return " (check reasoning_effort for this model)"
+	case strings.Contains(s, "content") && strings.Contains(s, "null"):
+		return " (check null message content)"
+	case strings.Contains(s, "tool_call"):
+		return " (check tool_calls and matching tool_call_id values)"
+	case strings.Contains(s, "context_length") || strings.Contains(s, "max_tokens"):
+		return " (check context length and output token limit)"
+	}
+	return ""
+}
+
 func safeStatus(value string) string {
 	if n, err := strconv.Atoi(value); err == nil && n >= 100 && n <= 99999 {
 		return strconv.Itoa(n)
@@ -237,6 +267,7 @@ type completion struct {
 	created               int64
 	writer                io.Writer
 	usage                 object
+	meter                 *Meter
 	seq                   int
 	blocks                []*contentPiece
 	tools                 map[int]int
@@ -260,6 +291,7 @@ func newCompletion(id, model, path string) *completion {
 
 func (c *completion) consume(chunk object) error {
 	if usage, ok := chunk["usage"].(object); ok {
+		c.meter.Observe(usage)
 		c.usage = usage
 	}
 	for _, choice := range objects(chunk["choices"]) {

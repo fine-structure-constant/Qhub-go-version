@@ -124,9 +124,13 @@ func (p *Provider) choose(in Input, publicModel, session string, tried map[strin
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	realm, strategy := in.Realm, p.plan.Policy.Strategy
+	policyKey := in.PolicyKey
+	if policyKey == "" {
+		policyKey = in.Tenant
+	}
 	var allowed accountRule
 	for _, rule := range p.plan.Rules {
-		if rule.Enabled != nil && !*rule.Enabled || len(rule.KeyIDs) > 0 && !slices.Contains(rule.KeyIDs, in.Tenant) {
+		if rule.Enabled != nil && !*rule.Enabled || len(rule.KeyIDs) > 0 && !slices.Contains(rule.KeyIDs, policyKey) {
 			continue
 		}
 		matched, _ := path.Match(strings.ToLower(rule.Model), strings.ToLower(publicModel))
@@ -220,17 +224,9 @@ func tierMembers(tier accountTier, rows map[string]account, strategy string, unk
 				weight = fixed
 			}
 			if strategy == "credit-weighted-round-robin" {
-				var credits struct {
-					Remaining *float64 `json:"remain"`
-					Effective *float64 `json:"remain_effective"`
-				}
 				balance := unknown
-				if json.Unmarshal(row.raw["credits"], &credits) == nil {
-					if credits.Effective != nil {
-						balance = *credits.Effective
-					} else if credits.Remaining != nil {
-						balance = *credits.Remaining
-					}
+				if available, _ := row.creditBalance(); available != nil {
+					balance = *available
 				}
 				weight *= min(1e9, math.Max(0, balance))
 			}

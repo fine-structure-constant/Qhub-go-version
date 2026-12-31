@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Qoder2API Hub · 控制台设计与验收</title>
+<style>
+body{margin:0;background:linear-gradient(#efefcd,#d2dce2) fixed;color:#202222;font:15px/1.7 system-ui,sans-serif}main{max-width:1000px;margin:3vw auto;padding:4vw;background:#fafafa;border-radius:20px}h1,h2{line-height:1.35}h2{margin-top:2em;font-size:19px}p{color:#515552}a{color:#116454}section{background:white;border:1px solid #ddd;border-radius:14px;padding:20px}figure{margin:0}img{width:100%;border-radius:12px}table{border-collapse:collapse;width:100%;table-layout:fixed}td,th{text-align:left;padding:10px 4px;vertical-align:top;overflow-wrap:anywhere;border-bottom:1px dashed #ccc}th:first-child{width:18%}.sample{display:flex;flex-wrap:wrap;gap:18px;align-items:center}.sample span{background:#121212;color:white;border-radius:9px;padding:6px 14px}a:focus-visible{outline:3px solid #116454}
+.phones{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(205px,100%),1fr));gap:12px}figcaption{margin:14px 0 6px;color:#515552}
+</style>
+<main>
+<h1>Qoder2API Hub · 网关控制台</h1>
+<p>2026-12-31 · main / 1d9243d · 本地工作区验证。部署前请核对<a href="../docs/go-gateway.md">网络和持久化配置</a>，使用旧版初始密钥的客户端需更换密钥。</p>
+<h2>方向与边界</h2>
+<p>用户已选定 Qoder 设置页截图作为视觉参照。沿用淡黄至灰蓝背景、浅色工作区、圆角白色分组、细分隔线、黑色主操作。保留内嵌静态资源、独立管理端口、原有账号和路由操作。支持键盘、窄屏、深色与减少动效。范围限于网关管理，不更改计费规则。</p>
+<h2>用户要求与建议验收条件</h2>
+<table><tr><th>需求</th><th>用户要求 · requested</th><th>建议验收</th></tr>
+<tr><td>REQ-01</td><td>顶部项目名、用量及账号，折叠运行与配置</td><td>首屏可读状态，展开后可重读配置。</td></tr>
+<tr><td>REQ-02</td><td>API 管理页创建 Key</td><td>保存后立即可用，重启可用，可撤销，明文只显示一次。</td></tr>
+<tr><td>REQ-03</td><td>测试请求模板、模型和消耗</td><td>区域、模型与模板联动，倍率、实耗和缺失值可区分。</td></tr>
+<tr><td>REQ-04</td><td>贴近参考，打磨交互</td><td>登录、异常、空状态、弹窗、复制及触屏均可用。</td></tr></table>
+<p>REQ-05 · requested · 使用 admin 与管理密钥登录，供浏览器识别和保存。支持配置 0.0.0.0 后从校园网用 IP 访问，默认保留回环地址。</p>
+<p>REQ-06 · requested · 排查 DeepSeek Harness 的思考强度和并行工具调用后的 400。建议在 API 管理的请求模板中按模型列出思考档位，在请求记录里区分 HTTP 结果与流内错误。验收时核对模板字段、窄屏布局及客户端实际生成的请求。</p>
+<p>REQ-07 · requested · 展示每个账号的总额度与已用积分，逐 Key 限制累计积分，移除历史 personal 密钥。建议用同一条进度条展示已用、上限和余量，标明数据来源和同步时间。检查重启、并发、未上报积分及旧配置升级。</p>
+<h2>实现建议 · proposed</h2>
+<p>DEC-01 采用左侧分组导航，手机用抽屉。相比长页，多一次页间切换，能为模型表和代码留出宽度。DEC-02 新 Key 引用已有权限模板，另存摘要。保留配置文件的编辑方式，需要配置目录可写。DEC-03 用量按进程累计，避免在请求路径写日志，重启后从头统计。</p>
+<h2>预览</h2>
+<p>implementation capture · 以下为实际运行界面的截图。账号与请求来自隔离测试，趋势图使用模拟的一小时序列。截图中的端口和数值仅供演示。</p>
+<figure><figcaption>网关概览 · 1440 × 940</figcaption><a href="src/overview.png"><img src="src/overview.png" alt="网关用量趋势、账号和侧边导航"></a></figure>
+<figure><figcaption>API 管理 · 密钥已用积分、上限和剩余积分</figcaption><a href="src/api.png"><img loading="lazy" src="src/api.png" alt="累计积分和测试请求模板"></a></figure>
+<p><a href="src/accounts.png">账号管理与额度同步</a> · <a href="src/limits.png">修改积分上限</a> · <a href="src/effort.png">按模型选择思考强度</a></p>
+<div class="phones">
+<figure><figcaption>登录 · 360 px</figcaption><img loading="lazy" src="src/login-phone.png" alt="预填 admin 的登录表单"></figure>
+<figure><figcaption>模型与用量 · 390 px</figcaption><img loading="lazy" src="src/mobile-models.png" alt="模型、倍率及消耗按行排版"></figure>
+<figure><figcaption>深色概览 · 390 px</figcaption><img loading="lazy" src="src/dark.png" alt="深色模式的积分趋势"></figure>
+<figure><figcaption>密钥限额 · 390 px</figcaption><img loading="lazy" src="src/mobile-api.png" alt="移动端积分进度、限额和撤销操作"></figure>
+</div>
+<h2>功能索引与实现记录</h2>
+<p>本页统一记录界面与服务端配合。<a href="../internal/gateway/ui/index.html">页面结构</a> · <a href="../internal/gateway/ui/app.css">视觉样式</a> · <a href="../internal/gateway/ui/app.js">交互</a> · <a href="../internal/gateway/admin.go">管理接口</a></p>
+<table><tr><th>需求</th><th>实现</th><th>本机验证 · passed</th></tr>
+<tr><td>01、04</td><td>verified · 导航、配置折叠、<a href="../internal/gateway/ui/chart.js">用量图</a></td><td><a href="../scripts/test-ui.mjs">Chrome 测试</a>覆盖配置重读、账号启停、空状态、键盘、移动视口和深色。</td></tr>
+<tr><td>02</td><td>verified · <a href="../internal/gateway/keys.go">密钥管理</a></td><td><a href="../internal/gateway/dashboard_test.go">生命周期测试</a>和浏览器实测创建、复制、鉴权、重启、撤销。</td></tr>
+<tr><td>03</td><td>verified · <a href="../internal/gateway/ui/samples.js">模板</a>、<a href="../internal/gateway/usage.go">用量聚合</a>、<a href="../internal/qoder/catalog.go">模型目录</a></td><td>5 个端点 × 3 种模板生成检查、选区、填入、预览。<a href="../internal/qoder/provider_test.go">模拟原生服务</a>核对流式与非流式用量。</td></tr>
+<tr><td>05</td><td>verified · <a href="../internal/gateway/session.go">表单会话</a>、<a href="../cmd/qoder-hub/main.go">IPv4 监听</a></td><td><a href="../internal/gateway/session_test.go">登录测试</a>覆盖用户名、密码、来源、过期和退出。本机 WLAN 地址登录及模型查询成功。</td></tr></table>
+<p>06 · verified · 本机 DeepSeek Harness 适配器离线生成请求，检查并行工具结果和 DeepSeek-Flash 四档参数。<a href="../internal/qoder/replay_test.go">工具消息重放测试</a>检查 ID、历史字段和流内错误。控制台模板对 Chat Completions 和 Responses 分别填充参数。</p>
+<p>07 · verified · <a href="../internal/qoder/quota_test.go">模拟账号额度</a>覆盖套餐、赠送、专属包、团队池及失败时保留旧数据。<a href="../internal/gateway/credits_test.go">密钥限额测试</a>覆盖目录查询、持久化、并发、重置、缺失积分、旧密钥失效和已签发密钥兼容。界面演示使用本地模拟数据。</p>
+<h2>待核对 · manual check remaining</h2><p>真实浏览器密码库保存提示、校园网跨设备可达性、真实账号推理与额度接口、Linux 服务环境未实测。生产默认监听本机。需要直连时手动配置通配地址并限制访问范围。</p>
+<p>2026-12-31 · 新安装只生成管理密钥。升级后保留已签发密钥的权限，原始推理密钥停止鉴权。账号额度和单把密钥的积分分别显示，避免把整个账号的用量记在某一把密钥上。</p>
+<h2>变更</h2><p>2026-12-30 · 默认路由仅允许 personal，增加托管密钥的权限继承。390 px 初测发现地址标签重叠、模型操作横向溢出。修正标签收缩和模型行布局后复测通过。按追加需求接入 admin 登录和可选的 IPv4 通配监听。</p>
+</main>
+</html>

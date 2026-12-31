@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -47,7 +48,7 @@ func normalize(in Input) (chatRequest, error) {
 		return req, &APIError{400, "a message or input is required"}
 	}
 	req.Messages = mergeSystem(req.Messages)
-	for _, key := range []string{"temperature", "top_p", "frequency_penalty", "presence_penalty", "stop", "seed", "reasoning_effort"} {
+	for _, key := range []string{"temperature", "top_p", "frequency_penalty", "presence_penalty", "stop", "seed"} {
 		if value, ok := payload[key]; ok {
 			req.Params[key] = value
 		}
@@ -55,8 +56,8 @@ func normalize(in Input) (chatRequest, error) {
 	if stop, ok := payload["stop_sequences"]; ok {
 		req.Params["stop"] = stop
 	}
-	if reason, ok := payload["reasoning"].(object); ok && text(reason["effort"]) != "" {
-		req.Params["reasoning_effort"] = reason["effort"]
+	if effort := reasoningEffort(payload); effort != "" {
+		req.Params["reasoning_effort"] = effort
 	}
 	req.Params["max_tokens"] = 32768
 	for _, key := range []string{"max_tokens", "max_completion_tokens", "max_output_tokens"} {
@@ -85,6 +86,34 @@ func normalize(in Input) (chatRequest, error) {
 		req.Params["tool_choice"] = value
 	}
 	return req, nil
+}
+
+// A pi-ai OpenAI profile can send reasoning_effort directly, or use
+// DeepSeek's thinking switch alongside it. Explicit off wins within a layer.
+func reasoningEffort(payload object) string {
+	extra, _ := payload["extra_body"].(object)
+	for _, src := range []object{payload, extra} {
+		reasoning, _ := src["reasoning"].(object)
+		thinking, _ := src["thinking"].(object)
+		if src["thinking"] == false || src["enable_thinking"] == false || reasoning["enabled"] == false ||
+			thinking["type"] == "disabled" {
+			return "none"
+		}
+		for _, candidate := range []any{src["reasoning_effort"], reasoning["effort"], thinking["effort"]} {
+			switch value := strings.ToLower(strings.TrimSpace(text(candidate))); value {
+			case "":
+				continue
+			case "off", "disabled", "none":
+				return "none"
+			default:
+				return value
+			}
+		}
+		if src["thinking"] == true || src["enable_thinking"] == true || reasoning["enabled"] == true || thinking["type"] == "enabled" {
+			return ""
+		}
+	}
+	return ""
 }
 
 func toolChoice(raw any) any {
@@ -270,6 +299,39 @@ func asText(value any) string {
 	return strings.Join(items, "\n")
 }
 
+// pi-ai emits a null body for an assistant turn containing only tool calls.
+// Some Qoder converters drop that turn, orphaning the next tool results.
+// Preserve the original order, IDs and reasoning even for parallel calls.
+func replayMessages(messages []object, m model) []object {
+	deepseek := m.Key == "dmodel" || m.Key == "dfmodel" || strings.HasPrefix(strings.ToLower(m.Name), "deepseek")
+	out := make([]object, len(messages))
+	for i, previous := range messages {
+		out[i] = previous
+		assistant := previous["role"] == "assistant"
+		if !assistant && previous["role"] != "tool" {
+			continue
+		}
+		row := maps.Clone(previous)
+		out[i] = row
+		hasCalls := len(objects(row["tool_calls"])) > 0
+		if row["content"] == nil && (!assistant || hasCalls) {
+			row["content"] = ""
+		}
+		if assistant && deepseek {
+			if alt, ok := row["reasoning"].(string); ok {
+				if text(row["reasoning_content"]) == "" {
+					row["reasoning_content"] = alt
+				}
+				delete(row, "reasoning")
+			}
+			if row["reasoning_content"] == nil && hasCalls {
+				row["reasoning_content"] = ""
+			}
+		}
+	}
+	return out
+}
+
 func requestBody(req chatRequest, a account, m model, tenant string) ([]byte, error) {
 	request, err := randomUUID()
 	if err != nil {
@@ -314,7 +376,7 @@ func requestBody(req chatRequest, a account, m model, tenant string) ([]byte, er
 		"session_type": "app", "request_id": request, "request_set_id": request, "chat_record_id": record,
 		"session_id": session, "stream": true, "chat_task": "FREE_INPUT", "chat_prompt": "",
 		"is_reply": true, "is_retry": false, "code_language": "", "aliyun_user_type": a.UserType,
-		"messages": req.Messages, "tools": append([]object{}, req.Tools...), "parameters": params,
+		"messages": replayMessages(req.Messages, m), "tools": append([]object{}, req.Tools...), "parameters": params,
 		"model_config": modelConfig, "chat_context": object{
 			"chatPrompt": "", "features": []any{}, "imageUrls": nil, "text": promptPart,
 			"extra": object{"context": []any{}, "modelConfig": modelConfig, "originalContent": promptPart},

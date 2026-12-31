@@ -276,7 +276,7 @@ func TestValidationAndBodyLimit(t *testing.T) {
 	if !strings.Contains(out.Body.String(), `"type":"error"`) {
 		t.Fatal("Anthropic endpoint did not get an Anthropic error envelope")
 	}
-	for _, address := range []string{"0.0.0.0:8792", "127.0.0.1:http", "127.0.0.1:65536"} {
+	for _, address := range []string{"0.0.0.0:0", "0.0.0.0:8790", "192.0.2.1:8792", "127.0.0.1:http", "127.0.0.1:65536"} {
 		cfg.AdminListen = address
 		writeConfig(t, filename, cfg)
 		if _, err := LoadConfig(filename); err == nil {
@@ -321,10 +321,19 @@ func TestPortableConfigAndSharedListener(t *testing.T) {
 	handler := g.Combined()
 	assertStatus(t, request(handler, http.MethodGet, "/dashboard/", "", ""), 200)
 	assertStatus(t, request(handler, http.MethodGet, "/dashboard/app.js", "", ""), 200)
-	assertStatus(t, request(handler, http.MethodGet, "/dashboard/admin/qoder/accounts", keys["HUB_PERSONAL_KEY"], ""), 401)
+	if len(keys) != 1 || keys["HUB_ADMIN_KEY"] == "" || len(cfg.keys) != 0 {
+		t.Fatal("unexpected bootstrap inference key")
+	}
+	assertStatus(t, request(handler, http.MethodGet, "/v1/models", keys["HUB_ADMIN_KEY"], ""), 401)
 	assertStatus(t, request(handler, http.MethodGet, "/dashboard/admin/qoder/accounts", keys["HUB_ADMIN_KEY"], ""), 200)
 	assertStatus(t, request(handler, http.MethodGet, "/admin/status", keys["HUB_ADMIN_KEY"], ""), 404)
-	models := request(handler, http.MethodGet, "/v1/models", keys["HUB_PERSONAL_KEY"], "")
+	created := request(handler, http.MethodPost, "/dashboard/admin/keys", keys["HUB_ADMIN_KEY"], `{"name":"laptop"}`)
+	assertStatus(t, created, 201)
+	var api struct{ Secret string }
+	if err := json.Unmarshal(created.Body.Bytes(), &api); err != nil {
+		t.Fatal(err)
+	}
+	models := request(handler, http.MethodGet, "/v1/models", api.Secret, "")
 	assertStatus(t, models, 200)
 	if !strings.Contains(models.Body.String(), "Qwen3.8-Flash") {
 		t.Fatal("native provider did not load its embedded model catalog")

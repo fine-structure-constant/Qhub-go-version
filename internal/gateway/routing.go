@@ -80,7 +80,10 @@ func (c *Config) prepareRoutes() error {
 		}
 		item := route{config: spec, keyIDs: make(map[string]struct{}), paths: make(map[string]struct{})}
 		for _, id := range spec.Keys {
-			if _, found := c.keys[id]; !found {
+			if id == "personal" && len(c.data.Keys) == 0 {
+				c.legacyPolicy = true
+			}
+			if _, found := c.keys[id]; !found && !(id == "personal" && c.legacyPolicy) {
 				return fmt.Errorf("route %q: unknown key %q", spec.ID, id)
 			}
 			item.keyIDs[id] = struct{}{}
@@ -103,6 +106,7 @@ func (c *Config) decide(input RouteQuery) Decision {
 		result.Reason = "unknown_key"
 		return result
 	}
+	input.KeyID = c.policyKey(input.KeyID)
 	for _, rule := range c.routes {
 		if !rule.matches(input) {
 			continue

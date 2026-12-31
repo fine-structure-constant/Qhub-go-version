@@ -66,15 +66,17 @@ type backend struct {
 // Config contains a validated snapshot. Its maps and slices are private and
 // stay immutable for the lifetime of all requests using it.
 type Config struct {
-	data     fileConfig
-	path     string
-	revision string
-	timeout  time.Duration
-	adminKey [sha256.Size]byte
-	keys     map[string][sha256.Size]byte
-	backends map[string]backend
-	routes   []route
-	native   *qoder.Provider
+	data         fileConfig
+	path         string
+	revision     string
+	timeout      time.Duration
+	adminKey     [sha256.Size]byte
+	keys         map[string][sha256.Size]byte
+	managed      []managedKey
+	legacyPolicy bool
+	backends     map[string]backend
+	routes       []route
+	native       *qoder.Provider
 }
 
 var (
@@ -136,8 +138,15 @@ func (c *Config) prepare() error {
 	if defaults.AdminListen == "" {
 		defaults.AdminListen = defaults.Listen
 	}
-	if !loopbackAddress(defaults.Listen) || !loopbackAddress(defaults.AdminListen) {
-		return errors.New("listen and admin_listen must be loopback IP addresses with ports")
+	if !listenerAddress(defaults.Listen) || !listenerAddress(defaults.AdminListen) {
+		return errors.New("listen and admin_listen must use a loopback IP or 0.0.0.0 with a port")
+	}
+	if !c.SharedPort() {
+		publicHost, publicPort, _ := net.SplitHostPort(defaults.Listen)
+		adminHost, adminPort, _ := net.SplitHostPort(defaults.AdminListen)
+		if publicPort == adminPort && (publicHost == "0.0.0.0" || adminHost == "0.0.0.0") && !strings.Contains(publicHost+adminHost, ":") {
+			return errors.New("separate IPv4 listeners require different ports when binding 0.0.0.0")
+		}
 	}
 	if defaults.AdminPath == "" {
 		defaults.AdminPath = "/dashboard"
@@ -177,7 +186,10 @@ func (c *Config) prepare() error {
 	if err := c.prepareCredentials(); err != nil {
 		return err
 	}
-	return c.prepareRoutes()
+	if err := c.prepareRoutes(); err != nil {
+		return err
+	}
+	return c.loadManaged()
 }
 
 func (c *Config) prepareCredentials() error {
@@ -191,10 +203,19 @@ func (c *Config) prepareCredentials() error {
 	}
 	c.adminKey = sha256.Sum256([]byte(adminSecret))
 	used := map[[sha256.Size]byte]struct{}{c.adminKey: {}}
-	if len(c.data.Keys) == 0 || len(c.data.Upstreams) == 0 {
-		return errors.New("configure at least one API key and upstream")
+	if len(c.data.Upstreams) == 0 {
+		return errors.New("configure at least one upstream")
 	}
-	for _, key := range c.data.Keys {
+	configured := c.data.Keys
+	c.data.Keys = []keyConfig{}
+	for _, key := range configured {
+		// The former bootstrap credential is retired even if still present
+		// in hub-secrets.json. Keep its ACL for previously issued keys.
+		if key.ID == "personal" && key.SecretEnv == "HUB_PERSONAL_KEY" {
+			c.legacyPolicy = true
+			continue
+		}
+		c.data.Keys = append(c.data.Keys, key)
 		if _, found := c.keys[key.ID]; found || !identifier.MatchString(key.ID) {
 			return fmt.Errorf("invalid or duplicate key ID %q", key.ID)
 		}
@@ -208,6 +229,9 @@ func (c *Config) prepareCredentials() error {
 		}
 		c.keys[key.ID] = sum
 		used[sum] = struct{}{}
+	}
+	if _, duplicate := c.keys["personal"]; duplicate && c.legacyPolicy {
+		return errors.New("duplicate personal policy")
 	}
 	for _, item := range c.data.Upstreams {
 		if _, found := c.backends[item.ID]; found || !identifier.MatchString(item.ID) {
@@ -246,7 +270,7 @@ func (c *Config) prepareCredentials() error {
 	return nil
 }
 
-func loopbackAddress(address string) bool {
+func listenerAddress(address string) bool {
 	host, textPort, err := net.SplitHostPort(address)
 	if err != nil {
 		return false
@@ -256,7 +280,7 @@ func loopbackAddress(address string) bool {
 		return false
 	}
 	parsed, err := netip.ParseAddr(host)
-	return err == nil && parsed.IsLoopback()
+	return err == nil && (parsed.IsLoopback() || host == "0.0.0.0")
 }
 
 func backendOrigin(raw string) (*url.URL, error) {

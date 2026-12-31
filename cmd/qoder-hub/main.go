@@ -56,6 +56,15 @@ func main() {
 	}
 }
 
+func listen(address string) (net.Listener, error) {
+	host, _, _ := net.SplitHostPort(address)
+	if host == "0.0.0.0" {
+		// A wildcard "tcp" listener can include IPv6 on dual-stack hosts.
+		return net.Listen("tcp4", address)
+	}
+	return net.Listen("tcp", address)
+}
+
 func serve(ctx context.Context, cfg *gateway.Config, logger *slog.Logger) error {
 	g := gateway.New(cfg, logger)
 	defer g.CloseIdleConnections()
@@ -68,7 +77,7 @@ func serve(ctx context.Context, cfg *gateway.Config, logger *slog.Logger) error 
 	if cfg.SharedPort() {
 		api.Handler = g.Combined()
 	}
-	apiListener, err := net.Listen("tcp", api.Addr)
+	apiListener, err := listen(api.Addr)
 	if err != nil {
 		return err
 	}
@@ -81,7 +90,7 @@ func serve(ctx context.Context, cfg *gateway.Config, logger *slog.Logger) error 
 			ReadTimeout: 10 * time.Second, WriteTimeout: 40 * time.Second,
 			IdleTimeout: 30 * time.Second, MaxHeaderBytes: 32 << 10,
 		}
-		adminListener, err = net.Listen("tcp", admin.Addr)
+		adminListener, err = listen(admin.Addr)
 		if err != nil {
 			return err
 		}

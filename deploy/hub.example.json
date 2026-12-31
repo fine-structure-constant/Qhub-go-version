@@ -6,12 +6,7 @@
   "max_inflight": 8,
   "max_body_mib": 16,
   "request_timeout": "15m",
-  "keys": [
-    {
-      "id": "personal",
-      "secret_env": "HUB_PERSONAL_KEY"
-    }
-  ],
+  "keys": [],
   "upstreams": [
     {
       "id": "qoder",
@@ -22,7 +17,6 @@
     {
       "id": "qoder-default",
       "model": "*",
-      "keys": ["personal"],
       "upstreams": ["qoder"]
     }
   ],

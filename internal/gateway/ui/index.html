@@ -2,89 +2,196 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Qoder Hub 管理</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Qoder2API Hub</title>
   <link rel="stylesheet" href="./app.css">
-  <script defer src="./app.js"></script>
+  <script type="module" src="./app.js"></script>
 </head>
 <body>
-  <header><h1>Qoder Hub</h1><p>Go 网关管理</p></header>
-  <main>
-    <form id="login">
-      <label for="admin-key">管理 Key</label>
-      <input id="admin-key" type="password" required autocomplete="off">
-      <button type="submit">连接</button>
+  <svg class="sprite" aria-hidden="true"><symbol id="mark" viewBox="0 0 40 40">
+    <rect width="40" height="40" rx="12" fill="#141515"/>
+    <path d="M29 20a9 9 0 1 1-18 0 9 9 0 1 1 18 0Z" fill="none" stroke="#fff" stroke-width="4.4"/>
+    <path d="M21 21l10 10" stroke="#141515" stroke-width="8"/><path d="M21 21l10 10" stroke="#dbe9a4" stroke-width="4.4"/>
+  </symbol></svg>
+  <main id="welcome" hidden>
+    <svg id="waves" viewBox="0 0 1500 450" preserveAspectRatio="none" aria-hidden="true"></svg>
+    <form id="login" action="./admin/login" method="post" autocomplete="on">
+      <svg class="logo" aria-hidden="true"><use href="#mark"/></svg>
+      <h1>Qoder2API Hub</h1><p>登录 API 网关管理台</p>
+      <label for="username">用户名</label>
+      <div class="field"><i data-icon="user"></i>
+        <input id="username" name="username" type="text" value="admin" required autocomplete="username" autocapitalize="none" spellcheck="false">
+      </div>
+      <label for="admin-key">管理密钥</label>
+      <div class="field"><i data-icon="lock"></i>
+        <input id="admin-key" name="password" type="password" required autocomplete="current-password" placeholder="输入管理密钥" spellcheck="false">
+        <button type="button" id="reveal" class="icon-btn" aria-label="显示密钥"><i data-icon="eye"></i></button>
+      </div>
+      <p id="login-error" class="error" role="alert"></p>
+      <button class="primary" type="submit">登录<i data-icon="arrow"></i></button>
+      <details><summary>在哪里找到管理密钥？</summary>默认使用服务器 <code>hub-secrets.json</code> 中的 <code>HUB_ADMIN_KEY</code>。如果已用环境变量覆盖，请使用对应的值。</details>
     </form>
-    <p id="status" role="status"></p>
-    <div id="dashboard" hidden>
-      <section>
-        <div class="section-head">
-          <h2>运行与配置</h2>
-          <div class="actions">
-            <button id="refresh" type="button">刷新</button>
-            <button id="reload" type="button">重读配置</button>
-            <button id="logout" type="button">断开</button>
-          </div>
-        </div>
-        <dl id="runtime"></dl>
-      </section>
-      <section>
-        <h2>上游</h2>
-        <div class="table-wrap"><table>
-          <thead><tr><th scope="col">名称</th><th scope="col">地址</th><th scope="col">凭证来源</th><th scope="col">状态</th></tr></thead>
-          <tbody id="upstreams"></tbody>
-        </table></div>
-      </section>
-      <section id="qoder-accounts" hidden>
-        <div class="section-head"><h2>Qoder 账号</h2><button id="refresh-accounts" type="button">刷新账号状态</button></div>
-        <p id="account-health" role="status"></p>
-        <div class="table-wrap"><table>
-          <thead><tr><th scope="col">账号</th><th scope="col">区域 / 分组</th><th scope="col">凭证有效期</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
-          <tbody id="accounts"></tbody>
-        </table></div>
-        <form id="enrollment">
-          <label>区域<select id="enrollment-realm"><option value="cn">国内</option><option value="intl">国际</option></select></label>
-          <label>企业 VPC<input id="enrollment-vpc" maxlength="100" placeholder="可留空"></label>
-          <button id="authorize" type="button">浏览器授权</button>
-          <label>PAT<input id="pat" type="password" maxlength="4096" autocomplete="off"></label>
-          <button type="submit">导入 PAT</button>
-        </form>
-        <div id="grant" class="actions" hidden>
-          <a id="grant-url" target="_blank" rel="noopener noreferrer">打开 Qoder 授权页</a>
-          <button id="poll-grant" type="button">检查授权结果</button>
-        </div>
-      </section>
-      <section>
-        <h2>路由</h2>
-        <div class="table-wrap"><table>
-          <thead><tr><th scope="col">规则</th><th scope="col">模型</th><th scope="col">Key</th><th scope="col">端点</th><th scope="col">区域</th><th scope="col">上游顺序</th></tr></thead>
-          <tbody id="routes"></tbody>
-        </table></div>
-        <form id="preview">
-          <label>Key<select id="preview-key"></select></label>
-          <label>端点<select id="preview-path">
-            <option>/v1/chat/completions</option>
-            <option>/v1/responses</option>
-            <option>/v1/messages</option>
-            <option>/v1/messages/count_tokens</option>
-            <option>/v1/models</option>
-          </select></label>
-          <label>模型<input id="preview-model" maxlength="256" placeholder="auto"></label>
-          <label>区域<select id="preview-realm">
-            <option value="">按配置</option><option value="cn">国内</option><option value="intl">国际</option>
-          </select></label>
-          <button type="submit">预览</button>
-        </form>
-        <dl id="decision" aria-live="polite"></dl>
-      </section>
-      <section>
-        <h2>最近请求</h2>
-        <div class="table-wrap"><table>
-          <thead><tr><th scope="col">时间 / ID</th><th scope="col">模型 / Key</th><th scope="col">规则 / 版本</th><th scope="col">上游 / 尝试</th><th scope="col">请求区域 / 上游报告</th><th scope="col">HTTP / 结果</th><th scope="col">响应头 / 总耗时</th></tr></thead>
-          <tbody id="recent"></tbody>
-        </table></div>
-      </section>
-    </div>
   </main>
+  <div id="dashboard" hidden>
+    <header class="top">
+      <button id="menu" class="icon-btn" aria-label="打开导航" aria-controls="sidebar" aria-expanded="false"><i data-icon="menu"></i></button>
+      <a class="brand" href="#overview"><svg class="logo" aria-hidden="true"><use href="#mark"/></svg>Qoder2API Hub</a>
+      <a class="top-usage" href="#overview"><i data-icon="coins"></i><span id="total-cost"></span></a>
+      <a class="profile" href="#accounts" aria-label="查看账号"><span id="profile-avatar" class="avatar"></span><span id="profile-name"></span><i data-icon="next"></i></a>
+    </header>
+    <button id="shade" aria-label="收起导航" hidden></button>
+    <aside id="sidebar">
+      <div class="field search"><i data-icon="search"></i><input id="search" type="search" placeholder="搜索功能…" aria-label="搜索功能"><kbd>Ctrl K</kbd></div>
+      <nav id="nav" aria-label="主导航">
+        <div><h2>工作区</h2>
+          <a href="#overview" data-tags="概况 统计 配置 运行"><i data-icon="grid"></i>网关概览</a>
+          <a href="#accounts" data-tags="qoder 授权 pat"><i data-icon="users"></i>账号管理</a>
+          <a href="#recent" data-tags="历史 日志 log"><i data-icon="history"></i>请求记录</a>
+        </div>
+        <div><h2>开发者</h2>
+          <a href="#api" data-tags="密钥 key 请求模板 测试 curl"><i data-icon="key"></i>API 管理</a>
+          <a href="#models" data-tags="目录 积分 倍率 token"><i data-icon="box"></i>模型与用量</a>
+          <a href="#routes" data-tags="预览 健康 探测"><i data-icon="route"></i>路由与上游</a>
+        </div>
+        <p id="no-matches" hidden>未找到相关功能</p>
+      </nav>
+      <footer><div class="server"><span class="dot"></span><div><strong id="connection">网关在线</strong><small id="host"></small></div></div>
+        <button id="logout" class="icon-btn" title="退出登录" aria-label="退出登录"><i data-icon="logout"></i></button>
+      </footer>
+    </aside>
+    <main id="workspace" tabindex="-1">
+      <div class="content">
+        <div class="head page-title"><h1 id="page-title"></h1><div class="actions">
+          <small id="last-update"></small><button id="refresh" class="quiet"><i data-icon="refresh"></i>刷新</button>
+        </div></div>
+        <p class="error" id="failure" role="alert"></p>
+        <section id="overview" hidden>
+          <div class="head"><h2>用量概览</h2><small id="started"></small></div>
+          <div class="card statistics">
+            <div class="metrics" aria-label="切换图表指标">
+              <button data-series="requests" aria-pressed="true"><span><i data-icon="activity"></i>请求次数</span><b>0</b></button>
+              <button data-series="input" aria-pressed="false"><span><i data-icon="input"></i>输入 Token</span><b>—</b></button>
+              <button data-series="output" aria-pressed="false"><span><i data-icon="output"></i>输出 Token</span><b>—</b></button>
+              <button data-series="credits" aria-pressed="false"><span><i data-icon="coins"></i>积分消耗</span><b>—</b></button>
+            </div>
+            <div class="trend" hidden>
+              <div class="head"><small id="series-title"></small><select id="interval" aria-label="时间范围"><option value="60">近 1 小时</option><option value="15">近 15 分钟</option></select></div>
+              <div class="plot"><canvas id="chart" tabindex="0" role="img" aria-label="每分钟用量，使用左右键查看"></canvas><output id="point" hidden></output></div>
+            </div>
+            <div class="summary"><span id="success-rate"></span><span id="inflight"></span></div>
+          </div>
+          <div class="head"><h2>Qoder 账号 <small id="ready"></small></h2>
+            <button data-add-account class="primary"><i data-icon="plus"></i>添加账号</button></div>
+          <div class="card rows" id="glance"></div>
+          <details class="card" id="config">
+            <summary><span class="tile"><i data-icon="settings"></i></span><h2>运行与配置</h2><small id="version"></small><i data-icon="down"></i></summary>
+            <div class="inset"><dl id="runtime"></dl><button id="reload"><i data-icon="refresh"></i>重读配置</button></div>
+          </details>
+        </section>
+        <section id="accounts" hidden>
+          <div class="head"><h2>Qoder 账号</h2><button data-add-account class="primary"><i data-icon="plus"></i>添加账号</button></div>
+          <div class="card rows" id="account-list"></div>
+          <p id="account-health" class="hint"></p>
+        </section>
+        <section id="api" hidden>
+          <div class="head"><h2>API 密钥</h2><button id="new-key" class="primary"><i data-icon="plus"></i>创建密钥</button></div>
+          <div class="card rows" id="keys"></div>
+          <p class="hint">请求和 Token 按本次运行统计。积分跨重启累计，达到上限后暂停推理，仍可查询模型。</p>
+          <div class="head"><h2>测试请求</h2><a class="link" href="#models">查看模型与用量<i data-icon="arrow"></i></a></div>
+          <div class="card samples">
+            <div class="endpoint"><label for="base">Base URL</label><input id="base" spellcheck="false" type="url" required><button id="copy-base" class="icon-btn" title="复制地址" aria-label="复制地址"><i data-icon="copy"></i></button></div>
+            <div class="form-grid" id="sample-options">
+              <label>接口<select id="sample-path">
+                <option value="/v1/chat/completions">Chat Completions</option><option value="/v1/responses">Responses</option>
+                <option value="/v1/messages">Messages</option><option value="/v1/messages/count_tokens">Count Tokens</option>
+                <option value="/v1/models">Models</option></select></label>
+              <label>区域<select id="sample-realm"><option value="cn">国内</option><option value="intl">国际</option><option value="">按路由</option></select></label>
+              <label id="model-label">模型<select id="sample-model"></select><input id="custom-model" placeholder="输入模型 ID" maxlength="256" hidden></label>
+              <label id="effort-label" hidden>思考强度<select id="sample-effort"></select></label>
+            </div>
+            <div class="codebox">
+              <div class="head"><div id="languages" class="actions">
+                <button aria-pressed="true">cURL</button><button aria-pressed="false">PowerShell</button><button aria-pressed="false">Python</button></div>
+                <button id="copy-sample" class="quiet"><i data-icon="copy"></i>复制</button>
+              </div><pre tabindex="0"><code id="sample"></code></pre>
+            </div>
+            <p class="hint" id="sample-tip"></p>
+            <button id="check-route" type="button" class="quiet"><i data-icon="route"></i>在路由预览中检查此请求</button>
+          </div>
+        </section>
+        <section id="models" hidden>
+          <div class="head filters">
+            <div class="segmented" id="regions"><button data-realm="cn">国内</button><button data-realm="intl">国际</button></div>
+            <div class="field search"><i data-icon="search"></i><input id="filter-model" type="search" placeholder="搜索模型名称或 ID" aria-label="搜索模型"></div>
+          </div>
+          <div class="card table-wrap"><table class="models">
+            <thead><tr><th>模型</th><th>最大输入</th><th>消耗倍率</th><th>累计 Token</th><th>消耗积分</th><th>操作</th></tr></thead>
+            <tbody id="catalog"></tbody>
+          </table></div>
+          <p class="hint" id="model-tip"></p>
+        </section>
+        <section id="recent" hidden>
+          <div class="head filters"><h2>最近 100 条</h2><div class="field search"><i data-icon="search"></i><input id="filter-log" type="search" placeholder="搜索模型、密钥或状态码" aria-label="搜索请求"></div></div>
+          <div class="card table-wrap"><table>
+            <thead><tr><th>时间 / ID</th><th>模型 / 密钥</th><th>状态</th><th>输入 / 输出</th><th>积分</th><th>总耗时</th><th>详情</th></tr></thead>
+            <tbody id="logs"></tbody>
+          </table></div>
+        </section>
+        <section id="routes" hidden>
+          <div class="head"><h2>路由规则</h2></div>
+          <div class="card table-wrap"><table><thead><tr><th>规则</th><th>模型</th><th>密钥模板</th><th>端点</th><th>区域</th><th>上游顺序</th></tr></thead><tbody id="rules"></tbody></table></div>
+          <div class="head"><h2>路由预览</h2><small>仅匹配规则，不发起推理</small></div>
+          <form id="preview" class="card inset">
+            <div class="form-grid">
+              <label>密钥<select id="preview-key"></select></label>
+              <label>端点<select id="preview-path"></select></label>
+              <label>模型<input id="preview-model" maxlength="256" placeholder="auto"></label>
+              <label>区域<select id="preview-realm"><option value="">按配置</option><option value="cn">国内</option><option value="intl">国际</option></select></label>
+            </div>
+            <button class="primary">预览路由</button><dl id="decision" aria-live="polite"></dl>
+          </form>
+          <div class="head"><h2>上游服务</h2></div>
+          <div class="card rows" id="upstreams"></div>
+        </section>
+      </div>
+    </main>
+  </div>
+  <dialog id="modal" aria-labelledby="dialog-title">
+    <div class="head"><h2 id="dialog-title"></h2><button id="close" class="icon-btn" aria-label="关闭"><i data-icon="close"></i></button></div>
+    <form id="create">
+      <label>密钥名称<input id="label" required maxlength="48" placeholder="例如，工作电脑" autocomplete="off"></label>
+      <label id="template-label">权限模板<select id="template"></select></label>
+      <label>积分上限<input type="number" inputmode="decimal" min="0" step="0.000001" max="1000000000" id="new-limit" placeholder="不限"></label>
+      <p class="hint">留空表示不限，填 0 暂停推理。设置上限后，同一密钥每次只处理一个推理请求。积分在请求结束时结算，最后一笔可能超出剩余额度。</p>
+      <button class="primary">创建密钥</button>
+    </form>
+    <form id="budget">
+      <div id="budget-current"></div>
+      <label>积分上限<input id="credit-limit" type="number" inputmode="decimal" min="0" step="0.000001" max="1000000000" placeholder="不限"></label>
+      <p class="hint">留空表示不限，填 0 暂停推理。设置上限后同一密钥串行结算，最后一笔可能超额。修改上限会保留累计消耗。</p>
+      <label class="reset-spend"><input id="reset-spend" type="checkbox">同时清零这把密钥的积分计数</label>
+      <p class="hint" id="reset-note" hidden>保存后清除累计消耗和待核对状态，无法恢复。Qoder 账号余额和请求历史不受影响。</p>
+      <button class="primary">保存设置</button>
+    </form>
+    <form id="created">
+      <p>请立即复制并妥善保存。关闭窗口后无法再次查看完整密钥。</p>
+      <div class="field"><input id="secret" readonly spellcheck="false" aria-label="新密钥"><button type="button" id="copy-key" class="icon-btn" aria-label="复制密钥"><i data-icon="copy"></i></button></div>
+      <button class="primary" type="button" id="saved">我已保存</button>
+    </form>
+    <form id="revoke"><p id="revoke-message"></p><div class="actions"><button type="button" id="cancel">取消</button><button class="danger">确认撤销</button></div></form>
+    <form id="enrollment">
+      <div class="segmented" id="methods"><button type="button" aria-pressed="true">浏览器授权</button><button type="button" aria-pressed="false">导入 PAT</button></div>
+      <label>区域<select id="enrollment-realm"><option value="cn">国内</option><option value="intl">国际</option></select></label>
+      <label id="vpc-field">企业 VPC<input id="vpc" maxlength="100" placeholder="可选，实例名称或域名"></label>
+      <label id="pat-field" hidden>个人访问令牌<input type="password" autocomplete="off" id="pat" maxlength="4096" placeholder="pt-…"></label>
+      <button id="authorize" class="primary">生成授权链接</button>
+      <div id="grant" hidden><a id="grant-url" class="link" target="_blank" rel="noopener noreferrer">打开 Qoder 授权页面<i data-icon="arrow"></i></a>
+        <p id="grant-status" role="status">完成授权后，请检查授权结果。</p><button type="button" id="poll-grant">检查授权结果</button></div>
+    </form>
+    <dl id="details"></dl>
+    <p class="error" role="alert" id="modal-error"></p>
+  </dialog>
+  <div id="toast" role="status" hidden></div>
 </body>
 </html>

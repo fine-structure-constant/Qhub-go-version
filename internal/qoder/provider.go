@@ -157,6 +157,8 @@ func (p *Provider) accountJSON(ctx context.Context, method, uri, token string, i
 
 type Input struct {
 	Path, Realm, Tenant string
+	PolicyKey           string
+	Meter               *Meter
 	Query               url.Values
 	Headers             http.Header
 	Body                []byte
@@ -185,6 +187,11 @@ func (p *Provider) Accounts() []AccountView {
 	defer p.mu.Unlock()
 	for _, a := range accounts {
 		row := AccountView{ID: a.UID, Name: a.Nickname, Group: a.Group, Realm: a.Realm, Source: a.Source, Enabled: a.Enabled}
+		row.Balance, row.BalanceAt = a.creditBalance()
+		row.Quota = a.quota
+		if row.Quota == nil {
+			row.Quota = savedQuota(a.raw["credits"])
+		}
 		if !a.Expires.IsZero() {
 			exp := a.Expires
 			row.Expires = &exp

@@ -18,7 +18,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o qoder-hub ./cmd/qode
 ./qoder-hub
 ```
 
-`-init` 在配置旁生成 `hub.json` 与 `hub-secrets.json`。后者包含用于调用 API 的 `HUB_PERSONAL_KEY` 和用于看板的 `HUB_ADMIN_KEY`。启动时可用 `-config /path/to/custom.json` 自定义配置文件。配置里的相对路径以配置文件所在目录为基准。进程环境变量可覆盖同名密钥。
+`-init` 在配置旁生成 `hub.json` 与 `hub-secrets.json`。后者只生成看板管理密钥 `HUB_ADMIN_KEY`，推理密钥在「API 管理」中创建。启动时可用 `-config /path/to/custom.json` 自定义配置文件。配置里的相对路径以配置文件所在目录为基准。进程环境变量可覆盖同名密钥。
 
 默认布局如下。
 
@@ -51,6 +51,81 @@ ssh -N -L 8790:127.0.0.1:8790 USER@VM
 如需在同一域名远程打开看板，在 Tunnel 增加与管理前缀匹配的 ingress，并为该路径配置 Cloudflare Access。Go 看板仍校验自己的管理 Key。Cloudflared 在 VM 上独立运行。Nginx 适合已有的多站点、统一 TLS 或额外入口策略，本项目的路径分流本身由 Go 和 Cloudflared 完成。[Cloudflare 路径匹配文档](https://developers.cloudflare.com/tunnel/features/locally-managed-tunnels/configuration-file/)
 
 OpenAI 客户端通过隧道使用 `https://api.example.com/v1`，Claude Code 使用 `https://api.example.com`。长生成使用流式模式，边缘超时仍由 Cloudflare 配置决定。[Cloudflare 连接限制](https://developers.cloudflare.com/fundamentals/reference/connection-limits/)
+
+## 校园网 IP 直连
+
+修改现有 `hub.json` 的监听字段并重启网关。保留其他配置项。以下是三种可选的监听方式。
+
+| 用途 | `listen` | `admin_listen` | 管理台地址 |
+| --- | --- | --- | --- |
+| 本机默认 | `127.0.0.1:8790` | 省略 | `http://127.0.0.1:8790/dashboard/` |
+| 校园网可访问 API 和管理台 | `0.0.0.0:8790` | 省略，跟随 listen | `http://服务器内网IP:8790/dashboard/` |
+| 仅向校园网开放 API | `0.0.0.0:8790` | `127.0.0.1:8791` | `http://127.0.0.1:8791/` |
+
+在客户端的 Base URL 使用 `http://服务器内网IP:8790/v1`。若自定义了 `admin_path`，同端口管理台地址也要调整。监听变更需要重启，单独「重读配置」不会切换端口。
+
+`0.0.0.0` 绑定所有 IPv4 网卡，也可能包括公网接口。请在服务器防火墙或安全组仅允许需要的来源访问端口。直接 HTTP 连接不会加密登录密钥、会话或推理内容。共享网络建议使用 HTTPS 反向代理或 SSH 转发。反向代理需保留浏览器的 Host（含非默认端口），并转发管理路径和 Cookie。
+
+## 控制台密钥与用量
+
+现有部署升级时，用新二进制替换程序并重启一次，保留原有配置、密钥及账号目录。登录管理台后即可创建、撤销推理密钥。配置密钥和管理密钥仍由文件或环境变量管理。
+
+登录表单预填用户名 `admin`，密码填写管理密钥的值。默认在 `hub-secrets.json` 中查找 `HUB_ADMIN_KEY`。表单使用浏览器的用户名与当前密码自动填充字段，由密码管理器决定是否提示保存。登录成功后使用 HttpOnly 会话 Cookie，刷新页面可以继续操作。会话最长有效 12 小时，退出、网关进程重启或切换管理密钥后需重新登录。原有管理脚本仍可通过 Bearer 传入管理密钥。
+
+### 创建和撤销
+
+在「API 管理」点击「创建密钥」，输入名称，可选填积分上限。新安装默认没有任何可用于推理的 Key。配置了自定义静态 Key 时，可以选择它们作为权限模板。托管密钥继承路由和 Qoder 账号调度范围，拥有独立的 ID、会话、限额和统计。
+
+升级后，旧版自动生成的 `personal` 和 `HUB_PERSONAL_KEY` 组合不再参与鉴权。仅保留已有的权限引用，避免老的托管密钥丢失权限或扩大访问范围。服务不会改写历史服务器的配置或删除凭证文件。仍使用原始密钥的客户端需要更换密钥。没有自定义策略的旧安装可以把 `hub.json` 的 `keys` 改成空数组，移除默认路由中的 `keys` 字段及密钥文件里的旧值。自定义路由中的限制应保留。
+
+仅创建成功时显示完整密钥。遗失后可以创建替代密钥、切换客户端，再撤销原密钥。撤销后新请求立即失效，已经通过鉴权的请求会继续执行。
+
+服务在配置文件名后附加 `.keys.local.json`，例如 `hub.json.keys.local.json`。该文件最多保存 256 个托管密钥的 SHA-256 摘要、名称、末四位、创建时间、ID 和模板引用。配置目录需允许服务用户创建临时文件并执行重命名。单个配置目录由一个网关进程管理，迁移时请一起复制此文件并限制写入权限。若文件在进程外发生变化，请先核对内容并重读配置。
+
+### 账号额度与 Key 积分上限
+
+「账号管理」和概览中的账号行展示 Qoder 账号的已用、总额度和剩余积分。套餐、资源包与专属积分相加，团队共享池单列。进入概览或账号页后，控制台会检查已启用且可调度账号的额度时间，超过五分钟时通过网关向该账号的 Qoder 区域查询 `/api/v2/quota/usage`。也可点「同步额度」立即查询。网关优先显示本次进程已同步的数据，尚未成功查询时读取账号文件里已有的 `credits`。同步失败保留上次结果。未提供的数据标为「—」。页面顶部与用量概览统计的是本次网关运行的消耗。
+
+「API 管理 → 限额」可编辑每个 Key 的累计积分上限，留空不限，0 暂停推理。按 Key ID 独立累计上游返回的 `usage.credits` 或 `usage.credit`。从升级后开始计数，修改上限保留消耗，勾选清零并保存才会重置。这个操作不影响 Qoder 账号额度。限额与累计消耗保存在配置旁的 `.credits.local.json`，例如 `hub.json.credits.local.json`。重启后自动加载。请与密钥文件一起备份和迁移，丢失该文件会丢失已有的限额及消耗。
+
+- 有上限的 Key 同时只允许一次推理。每次请求结束后结算，最后一笔可能超出剩余积分。达到上限或上一笔仍在结算时，后续推理返回 HTTP 429。查询模型和计算 Token 不受该限额影响。
+- 成功推理未返回积分、客户端中途断开且缺失积分，或进程在结算前停止时，受限 Key 会暂停推理并显示待核对。请核实实际消耗后重置计数并调整剩余额度。明确回传的 0 按零计。没有积分字段的 HTTP 上游建议使用不限额 Key。
+- 积分文件损坏时暂停推理，防止限额失效。请先检查文件和目录权限，必要时从备份恢复后重启服务。
+
+### 测试请求
+
+在「模型与用量」筛选国内或国际目录，点击「填入模板」。确认 Base URL 指向推理服务，使用独立管理端口或隧道时可改为你的实际 API 地址。模板在客户端读取 `QODER_API_KEY`。可先选 Models 测试鉴权和模型列表，再选 Chat Completions、Responses、Messages 或 Count Tokens。以 Bash 为例，以下命令通过隐藏输入读取推理密钥。
+
+```bash
+read -rs -p 'API key: ' QODER_API_KEY
+export QODER_API_KEY
+curl -sS http://127.0.0.1:8790/v1/models -H "Authorization: Bearer $QODER_API_KEY"
+```
+
+若返回 403，可从模板下方进入路由预览，确认当前选中的密钥、端点、模型和区域。路由预览只计算网关规则。模型页显示原生 Qoder 目录中已启用的模型，具体账号授权范围和可用性还会影响调用结果。仅使用 HTTP 上游时可通过 Models 模板查询上游目录，在测试请求中手填模型 ID。
+
+### DeepSeek Harness 与思考强度
+
+原生 Qoder 的 `GET /v1/models` 在目录提供相应信息时返回 `max_input_tokens` 和 `reasoning_efforts`。控制台「API 管理 → 测试请求」会按区域和模型列出可用档位。选择「模型默认」时不发送该参数。Chat Completions 使用 `"reasoning_effort":"high"`，Responses 使用 `"reasoning":{"effort":"high"}`。选择关闭时传 `none`。手动开启思考时，模板将输出上限从 64 调到 1024 Token，给推理留出空间。
+
+DeepSeek Harness 桌面版 0.4.0-rc.1 的自定义 `openai-completions` 供应商拉取模型时不会导入这些档位。请先在 DSH 配好供应商、带 `/v1` 的地址、推理密钥和模型列表，然后退出 DSH。在本项目根目录运行以下命令（仅配置辅助脚本需要 Python 3 和 PyYAML）。
+
+```powershell
+python scripts/configure-dsh.py
+python scripts/configure-dsh.py --apply
+```
+
+脚本默认使用国内目录，为 `~/.dsh/profiles/desktop/cordis.patch.yml` 中的 `qoder-hub` 补充缺失的兼容项和逐模型 `reasoningEfforts`。其他供应商名、国际目录或不同文件可用 `--provider 名称`、`--realm intl` 和 `--profile 路径`。已有档位保留，只有开关或目录中缺失的模型不添加强度菜单。默认只预览，写入时在同目录备份原文件。如需回退，退出 DSH，使用脚本打印的备份文件还原原路径。若重新导入模型后档位消失，可重新运行脚本。
+
+重启 DSH 并新建对话。国内目录的 `DeepSeek-Flash` 提供 Off、Low、High、Max，`DeepSeek-V4-Pro` 提供 Off、High、Max。DSH 默认选 Off，会发送 `none`，需要思考时请主动选档。DSH 通过 `requiresNonNullAssistantContent` 为纯工具调用发送空字符串。网关也会处理缺失或为 null 的工具正文，保留并行调用的 ID、顺序及已有的 `reasoning_content`。客户端需要原样回传含工具调用的推理历史，网关无法恢复丢失的推理内容。详见 [DSH 适配器说明](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/llm/llm-pi-ai/README.md#run-with-reasoning-and-wire-compatibility) 和 [DeepSeek 工具调用文档](https://api-docs.deepseek.com/guides/thinking_mode/#tool-calls)。
+
+### 如何读用量
+
+- 概览按进程启动以来已结束的请求统计，包含已鉴权且进入并发槽的模型查询及失败请求。最近记录保留 100 条，累计数独立计算。概览在前台每 30 秒刷新，跨过首个分钟边界后可切换最近 15 分钟或 1 小时的趋势。重启会清空运行统计。
+- 输入、输出和积分仅汇总上游回传值。未回传的指标显示为「—」，明确回传的零值显示为 0。分次上报的流式用量按每个字段的最后一个累计值计入。原生 Qoder 还按账号、区域及目录模型汇总。
+- 原生 Qoder 在 HTTP 200 后返回的推理流错误计入失败。请求记录以 `SSE 400` 等标记显示网关解析的错误码，详情保留 HTTP 状态。上游错误可能包含敏感内容，客户端只会收到固定的字段提示或状态信息。
+- 「消耗倍率」取自模型目录的 `price_factor`，不能直接换算实际扣费。账号已用积分可能还包含其他客户端的调用，因此与网关本次运行的消耗不同。
+- HTTP 上游仅识别未压缩的标准 JSON 响应或单行 SSE 数据中的 usage 字段，单个 JSON 或单行上限 1 MiB。缺失或超限时仍转发响应，统计可能不完整。
 
 ## 路由与账号
 

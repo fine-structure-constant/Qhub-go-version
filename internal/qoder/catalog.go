@@ -11,12 +11,14 @@ import (
 )
 
 type model struct {
-	Key         string `json:"key"`
-	Name        string `json:"display_name"`
-	Enabled     *bool  `json:"enable"`
-	Vision      bool   `json:"is_vl"`
-	Reasoning   bool   `json:"is_reasoning"`
-	InputTokens int    `json:"max_input_tokens"`
+	Key         string          `json:"key"`
+	Name        string          `json:"display_name"`
+	Enabled     *bool           `json:"enable"`
+	Vision      bool            `json:"is_vl"`
+	Reasoning   bool            `json:"is_reasoning"`
+	InputTokens int             `json:"max_input_tokens"`
+	PriceFactor *float64        `json:"price_factor"`
+	Thinking    json.RawMessage `json:"thinking_config"`
 }
 
 type catalogSnapshot struct {
@@ -99,6 +101,65 @@ func (p *Provider) refreshCatalog(ctx context.Context, realm string) {
 	}
 }
 
+type ModelView struct {
+	ID          string   `json:"id"`
+	Key         string   `json:"key"`
+	Vision      bool     `json:"vision"`
+	Reasoning   bool     `json:"reasoning"`
+	InputTokens int      `json:"max_input_tokens"`
+	PriceFactor *float64 `json:"price_factor"`
+	Efforts     []string `json:"reasoning_efforts,omitempty"`
+}
+
+// Only publish levels declared by the selected regional catalog. A
+// reasoning-capable model may support a switch but no intensity levels.
+func (m model) efforts() []string {
+	var cfg struct {
+		Disabled *struct{} `json:"disabled"`
+		Enabled  struct {
+			Efforts map[string]json.RawMessage `json:"efforts"`
+		} `json:"enabled"`
+	}
+	if json.Unmarshal(m.Thinking, &cfg) != nil {
+		return nil
+	}
+	var levels []string
+	if cfg.Disabled != nil {
+		levels = append(levels, "none")
+	}
+	for _, level := range []string{"minimal", "low", "medium", "high", "xhigh", "max"} {
+		if _, ok := cfg.Enabled.Efforts[level]; ok {
+			levels = append(levels, level)
+		}
+	}
+	return levels
+}
+
+func (m model) publicID() string {
+	if m.Key == "auto" || m.Name == "" {
+		return m.Key
+	}
+	return m.Name
+}
+
+func (p *Provider) Catalog(ctx context.Context, realm string) []ModelView {
+	p.refreshCatalog(ctx, realm)
+	result := make([]ModelView, 0)
+	seen := make(map[string]bool)
+	for _, m := range p.models(realm) {
+		name := m.publicID()
+		if seen[name] || m.Enabled != nil && !*m.Enabled {
+			continue
+		}
+		seen[name] = true
+		result = append(result, ModelView{
+			ID: name, Key: m.Key, Vision: m.Vision, Reasoning: m.Reasoning,
+			InputTokens: m.InputTokens, PriceFactor: m.PriceFactor, Efforts: m.efforts(),
+		})
+	}
+	return result
+}
+
 func (p *Provider) listModels(ctx context.Context, in Input) *http.Response {
 	realms := []string{in.Realm}
 	if in.Realm == "" {
@@ -110,20 +171,20 @@ func (p *Provider) listModels(ctx context.Context, in Input) *http.Response {
 	result := make([]map[string]any, 0)
 	seen := make(map[string]bool)
 	for _, realm := range realms {
-		p.refreshCatalog(ctx, realm)
-		for _, m := range p.models(realm) {
-			if m.Enabled != nil && !*m.Enabled {
-				continue
-			}
-			name := m.Name
-			if m.Key == "auto" || name == "" {
-				name = m.Key
-			}
+		for _, m := range p.Catalog(ctx, realm) {
+			name := m.ID
 			if seen[name] {
 				continue
 			}
 			seen[name] = true
-			result = append(result, map[string]any{"id": name, "object": "model", "owned_by": "qoder", "created": 0})
+			entry := map[string]any{"id": name, "object": "model", "owned_by": "qoder", "created": 0}
+			if m.InputTokens > 0 {
+				entry["max_input_tokens"] = m.InputTokens
+			}
+			if len(m.Efforts) > 0 {
+				entry["reasoning_efforts"] = m.Efforts
+			}
+			result = append(result, entry)
 		}
 	}
 	return jsonResponse(http.StatusOK, realms[0], map[string]any{"object": "list", "data": result})
